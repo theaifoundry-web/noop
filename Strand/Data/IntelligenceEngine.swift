@@ -590,7 +590,9 @@ final class IntelligenceEngine: ObservableObject {
                 restingHR: medianOf(rhrs),
                 paIndex: FitnessAgeEngine.physicalActivityIndexFromStrain(
                     activeDaysPerWeek: strains.count, meanActiveStrain: meanStrain),
-                waistCm: waist) else { return [] }
+                waistCm: waist,
+                // The daily resting HR is the SLEEPING rate; the Nes reference is awake + seated.
+                restingHRIsSleeping: true) else { return [] }
         var rows = [MetricPoint(day: satKey, key: "fitness_age", value: res.fitnessAge)]
         // #1391: offer a VO₂max even without a waist. res.vo2max is the Nes 2011 waist-based estimate (nil
         // when no waist is set). Fall back to the Uth 2004 HR-ratio estimate (15.3·HRmax/RHR — waist-free,

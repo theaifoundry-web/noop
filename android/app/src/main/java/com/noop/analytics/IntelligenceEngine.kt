@@ -2726,7 +2726,9 @@ object IntelligenceEngine {
             age = profile.age, sex = profile.sex,
             restingHR = medianOfDoubles(rhrs),
             paIndex = FitnessAgeEngine.physicalActivityIndexFromStrain(strains.size, meanStrain),
-            waistCm = waist) ?: return emptyList()
+            waistCm = waist,
+            // DailyMetric.restingHr is the SLEEPING resting HR; the Nes reference is awake + seated.
+            restingHRIsSleeping = true) ?: return emptyList()
         val rows = mutableListOf(MetricSeriesRow(deviceId = computedId, day = satKey, key = "fitness_age", value = res.fitnessAge))
         // #1391: offer a VO₂max even without a waist. res.vo2max is the Nes 2011 waist-based estimate (null
         // when no waist is set). Fall back to the Uth 2004 HR-ratio estimate (15.3·HRmax/RHR — waist-free,

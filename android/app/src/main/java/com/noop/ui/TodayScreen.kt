@@ -7975,7 +7975,9 @@ private fun sleepValue(d: DailyMetric?): String {
  */
 private fun restCaption(d: DailyMetric?): String? = when {
     d?.totalSleepMin != null -> sleepValue(d)
-    d?.efficiency != null -> String.format(Locale.getDefault(), "%.0f%% eff", d.efficiency)
+    // efficiency is stored as a 0-1 fraction; scale it so 0.9 reads "90% eff", not "1% eff".
+    d?.efficiency != null -> String.format(Locale.getDefault(), "%.0f%% eff",
+        d.efficiency?.let { if (it <= 1.0) it * 100.0 else it })
     else -> null
 }
 

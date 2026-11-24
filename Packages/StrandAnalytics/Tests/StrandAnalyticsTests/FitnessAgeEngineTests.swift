@@ -169,4 +169,33 @@ final class FitnessAgeEngineTests: XCTestCase {
         XCTAssertEqual(FitnessAgeEngine.nightsUntilReady(rhrDays: 4), 0)
         XCTAssertEqual(FitnessAgeEngine.nightsUntilReady(rhrDays: 7), 0)
     }
+
+    // MARK: - Sleeping-RHR calibration + waist penalty (mirrors Kotlin FitnessAgeEngineTest)
+
+    func testSleepingRhrIsLiftedToSeatedEquivalent() {
+        XCTAssertEqual(FitnessAgeEngine.adjustedFitnessAge(age: 40, sex: "male", restingHR: 60, paIndex: 5,
+                                                           waistCm: nil, restingHRIsSleeping: true), 40.0, accuracy: 1e-9)
+        XCTAssertEqual(FitnessAgeEngine.adjustedFitnessAge(age: 40, sex: "male", restingHR: 60, paIndex: 5,
+                                                           waistCm: nil, restingHRIsSleeping: false), 37.382, accuracy: 1e-3)
+    }
+
+    func testWaistAtOrBelowReferenceAddsNothing() {
+        XCTAssertEqual(FitnessAgeEngine.waistPenaltyYears(sex: "male", waistCm: 94), 0, accuracy: 1e-9)
+        XCTAssertEqual(FitnessAgeEngine.waistPenaltyYears(sex: "female", waistCm: 70), 0, accuracy: 1e-9)
+        XCTAssertEqual(FitnessAgeEngine.waistPenaltyYears(sex: "male", waistCm: nil), 0, accuracy: 1e-9)
+    }
+
+    func testWaistAboveReferenceAddsYears() {
+        XCTAssertEqual(FitnessAgeEngine.waistPenaltyYears(sex: "male", waistCm: 104), 12.466, accuracy: 1e-3)
+        XCTAssertEqual(FitnessAgeEngine.waistPenaltyYears(sex: "female", waistCm: 90), 10.486, accuracy: 1e-3)
+        XCTAssertEqual(FitnessAgeEngine.adjustedFitnessAge(age: 40, sex: "male", restingHR: 60, paIndex: 5,
+                                                           waistCm: 104, restingHRIsSleeping: true), 52.466, accuracy: 1e-3)
+    }
+
+    func testComputeHeadlineUsesAdjustedAge() {
+        let r = FitnessAgeEngine.compute(age: 40, sex: "male", restingHR: 60, paIndex: 5,
+                                         waistCm: 104, restingHRIsSleeping: true)
+        XCTAssertEqual(r!.fitnessAge, 52.466, accuracy: 1e-3)
+        XCTAssertEqual(r!.vo2max!, 41.109, accuracy: 1e-3)
+    }
 }

@@ -100,4 +100,34 @@ class FitnessAgeEngineTest {
         assertEquals(FitnessAgeConfidence.READY,
             FitnessAgeEngine.assessReadiness(true, true, 7, 6, false, false).confidence)
     }
+
+    // Sleeping-RHR calibration + waist penalty (headline path)
+    @Test fun sleepingRhrIsLiftedToSeatedEquivalent() {
+        // 60 bpm asleep reads as the 65 bpm seated reference -> chronological age.
+        assertEquals(40.0, FitnessAgeEngine.adjustedFitnessAge(40.0, "male", 60.0, 5.0, null, true), 1e-9)
+        // Without the lift the same night read 2.6 years younger.
+        assertEquals(37.382, FitnessAgeEngine.adjustedFitnessAge(40.0, "male", 60.0, 5.0, null, false), 1e-3)
+    }
+
+    @Test fun waistAtOrBelowReferenceAddsNothing() {
+        assertEquals(0.0, FitnessAgeEngine.waistPenaltyYears("male", 94.0), 1e-9)
+        assertEquals(0.0, FitnessAgeEngine.waistPenaltyYears("female", 70.0), 1e-9)
+        assertEquals(0.0, FitnessAgeEngine.waistPenaltyYears("male", null), 1e-9)
+    }
+
+    @Test fun waistAboveReferenceAddsYears() {
+        assertEquals(12.466, FitnessAgeEngine.waistPenaltyYears("male", 104.0), 1e-3)
+        assertEquals(10.486, FitnessAgeEngine.waistPenaltyYears("female", 90.0), 1e-3)
+        assertEquals(52.466, FitnessAgeEngine.adjustedFitnessAge(40.0, "male", 60.0, 5.0, 104.0, true), 1e-3)
+    }
+
+    @Test fun computeHeadlineUsesAdjustedAge() {
+        val r = FitnessAgeEngine.compute(40.0, "male", 60.0, 5.0, waistCm = 104.0, restingHRIsSleeping = true)
+        assertEquals(52.466, r!!.fitnessAge, 1e-3)
+        // VO2max reads the seated-equivalent RHR too (65 bpm, waist 104).
+        assertEquals(41.109, r.vo2max!!, 1e-3)
+    }
+
+    @Test fun computeWithoutWaistOrSleepFlagUnchanged() =
+        assertEquals(28.33, FitnessAgeEngine.compute(40.0, "male", 50.0, 10.0)!!.fitnessAge, 0.05)
 }

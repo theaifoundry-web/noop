@@ -58,6 +58,7 @@ import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.abs
+import com.noop.analytics.RestScorer
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import com.noop.analytics.BehaviorEffect
@@ -114,13 +115,22 @@ private enum class Outcome(
     ),
     Sleep(
         label = uiString(R.string.l10n_insights_screen_rest_b79e5f48), outcomeName = "Rest", higherIsBetter = true, domain = DomainTheme.Rest,
-        pick = { it.efficiency }, format = { "${it.roundToInt()}%" },
+        pick = { restOutcomeValue(it) }, format = { "${it.roundToInt()}%" },
     ),
     Rhr(
         label = uiString(R.string.l10n_insights_screen_rhr_04edf9b3), outcomeName = "Resting HR", higherIsBetter = false, domain = DomainTheme.Stress,
         pick = { it.restingHr?.toDouble() }, format = { "${it.roundToInt()} bpm" },
     ),
 }
+
+/**
+ * The "Rest" outcome on a 0-100 scale: the Rest composite when the row carries stages, else sleep
+ * efficiency as a percent. The outcome used to pick the raw `efficiency` column, which is a 0-1
+ * FRACTION, and format it with "%", so a 90% night read "1%" and every behaviour effect on Rest
+ * collapsed to a delta near zero. Shared by the Insights and Insights Hub screens.
+ */
+internal fun restOutcomeValue(d: DailyMetric): Double? =
+    RestScorer.restFromDaily(d) ?: d.efficiency?.let { if (it <= 1.0) it * 100.0 else it }
 
 // MARK: - Computed shapes (plain data; behaviour effects come from the analytics package)
 

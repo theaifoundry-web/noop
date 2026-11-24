@@ -1,5 +1,7 @@
 package com.noop.analytics
 
+import kotlin.math.max
+
 // FitnessAgeEngine.kt — on-device "Fitness Age" from resting HR + activity + profile.
 // Byte-for-byte mirror of Strand/Packages/StrandAnalytics/Sources/StrandAnalytics/FitnessAgeEngine.swift.
 //
@@ -26,6 +28,24 @@ object FitnessAgeEngine {
     // Normative reference point — the "average peer" the Fitness Age compares against.
     const val restingHRReference = 65.0
     const val paiReference = 5.0
+
+    /**
+     * Sleeping-to-seated resting-HR offset (bpm). HUNT measured resting HR AWAKE and SEATED; NOOP's
+     * daily restingHr is the lowest sustained rate DURING SLEEP, which runs several bpm lower for the
+     * same person. Comparing the two directly read everyone as fitter (each bpm ≈ 0.5 yr for men), so a
+     * sleeping RHR is lifted by this offset before it meets [restingHRReference]. An approximate,
+     * conservative calibration constant, not a published coefficient.
+     */
+    const val sleepingToSeatedRhrOffsetBpm = 5.0
+
+    /**
+     * Waist references (cm) above which the Nes waist term adds years: the WHO/IDF "increased risk"
+     * cut-offs. Below them the term is 0, so a slim waist never makes anyone younger on its own; above
+     * them each cm costs wcC/ageC years (≈1.25 men, ≈1.05 women), the equation's own slope. Before
+     * this the waist term cancelled out entirely, so body composition never moved the headline age.
+     */
+    const val waistReferenceMenCm = 94.0
+    const val waistReferenceWomenCm = 80.0
 
     /** Displayed uncertainty band (years) — a presentation constant; see the Swift file rationale. */
     const val displayBandYears = 5.0
@@ -57,6 +77,30 @@ object FitnessAgeEngine {
         val c = coeffs(sex)
         val ageC = c[1]; val rhrC = c[3]; val paiC = c[4]
         val fa = age + (rhrC * (restingHR - restingHRReference) - paiC * (paIndex - paiReference)) / ageC
+        return fa.coerceIn(minAge, maxAge)
+    }
+
+    /** Seated-equivalent resting HR for the Nes equation from a SLEEPING resting HR. */
+    fun seatedEquivalentRhr(sleepingRestingHR: Double): Double = sleepingRestingHR + sleepingToSeatedRhrOffsetBpm
+
+    /** Years the waist adds above the WHO/IDF reference (0 when at or below it, or no waist). */
+    fun waistPenaltyYears(sex: String, waistCm: Double?): Double {
+        if (waistCm == null || waistCm <= 0) return 0.0
+        val c = coeffs(sex)
+        val ref = if (isFemale(sex)) waistReferenceWomenCm else waistReferenceMenCm
+        return c[2] * max(0.0, waistCm - ref) / c[1]
+    }
+
+    /**
+     * Fitness Age as the app headline uses it: [fitnessAge] on a seated-equivalent resting HR
+     * (when [restingHRIsSleeping]) plus the waist penalty, clamped [20, 80].
+     */
+    fun adjustedFitnessAge(age: Double, sex: String, restingHR: Double, paIndex: Double,
+                           waistCm: Double?, restingHRIsSleeping: Boolean): Double {
+        val rhr = if (restingHRIsSleeping) seatedEquivalentRhr(restingHR) else restingHR
+        val c = coeffs(sex)
+        val fa = age + (c[3] * (rhr - restingHRReference) - c[4] * (paIndex - paiReference)) / c[1] +
+            waistPenaltyYears(sex, waistCm)
         return fa.coerceIn(minAge, maxAge)
     }
 
@@ -107,11 +151,13 @@ object FitnessAgeEngine {
     /** Full Fitness Age. Returns null only if RHR or age is missing. [vo2max] is filled only when a
      *  waist measurement is supplied; callers gate data-coverage separately. */
     fun compute(age: Double, sex: String, restingHR: Double, paIndex: Double,
-                waistCm: Double? = null, lowerConfidence: Boolean = false): FitnessAgeResult? {
+                waistCm: Double? = null, lowerConfidence: Boolean = false,
+                restingHRIsSleeping: Boolean = false): FitnessAgeResult? {
         if (age <= 0 || restingHR <= 0) return null
-        val fa = fitnessAge(age, sex, restingHR, paIndex)
+        val fa = adjustedFitnessAge(age, sex, restingHR, paIndex, waistCm, restingHRIsSleeping)
+        val vo2Rhr = if (restingHRIsSleeping) seatedEquivalentRhr(restingHR) else restingHR
         val vo2 = if (waistCm != null && waistCm > 0)
-            estimateVO2max(age, sex, waistCm, restingHR, paIndex) else null
+            estimateVO2max(age, sex, waistCm, vo2Rhr, paIndex) else null
         val nb = sex.lowercase() != "male" && sex.lowercase() != "female"
         return FitnessAgeResult(
             vo2max = vo2, fitnessAge = fa, chronoAge = age, deltaYears = age - fa,
@@ -160,8 +206,8 @@ object FitnessAgeEngine {
                 detail = if (hasHeightWeight) "Set" else "Add it in Settings"),
             FitnessReadinessItem("waist", "Waist (optional)",
                 if (hasWaist) FitnessReadinessStatus.SATISFIED else FitnessReadinessStatus.MISSING,
-                required = false, role = FitnessReadinessRole.UNLOCKS_VO2MAX,
-                detail = if (hasWaist) "Sharpens VO₂max" else "Optional - sharpens VO₂max"),
+                required = false, role = FitnessReadinessRole.DRIVES_AGE,
+                detail = if (hasWaist) "Used in Fitness Age & VO₂max" else "Optional - sharpens Fitness Age & VO₂max"),
         )
         val confidence = when {
             !hasAge || !hasSex || rhrDays < minCoverageDays -> FitnessAgeConfidence.NOT_READY

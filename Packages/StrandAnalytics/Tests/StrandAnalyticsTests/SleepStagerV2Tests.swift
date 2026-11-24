@@ -373,8 +373,9 @@ final class SleepStagerV2Tests: XCTestCase {
         }
         let segs = SleepStagerV2.stageSession(start: start, end: start + dur, grav: grav, hr: hr, rr: rr, resp: [])
         let golden: [(Int, Int, String)] = [
-            (0, 5070, "deep"), (5070, 5310, "light"), (5310, 5550, "rem"),
-            (5550, 10740, "light"), (10740, 16290, "rem"), (16290, 21600, "wake")]
+            (0, 5070, "deep"), (5070, 5310, "light"), (5310, 5520, "rem"),
+            (5520, 10740, "light"), (10740, 11010, "rem"), (11010, 13320, "light"),
+            (13320, 16200, "rem"), (16200, 21600, "wake")]  // REM-share cap (0.28) trims the ~36% REM synthetic night
         XCTAssertEqual(segs.count, golden.count, "segment count")
         for k in 0..<min(segs.count, golden.count) {
             XCTAssertEqual(segs[k].start, start + golden[k].0, "seg \(k) start")
@@ -420,5 +421,12 @@ final class SleepStagerV2Tests: XCTestCase {
         // A zeroed entry must reach the lattice as a large finite penalty, never -inf.
         let lp = log(max(SleepStagerV2.transition["awake"]!["deep"]!, 1e-9))
         XCTAssertTrue(lp.isFinite, "a zeroed transition must not produce a non-finite log-weight")
+    }
+
+    // REM share ceiling (mirrors Kotlin SleepStagerV2Test)
+    func testRemShareCountsRemOverAsleepEpochs() {
+        XCTAssertEqual(SleepStagerV2.remShare(["rem", "light", "awake", "awake"]), 0.5, accuracy: 1e-9)
+        XCTAssertEqual(SleepStagerV2.remShare(["awake", "awake"]), 0, accuracy: 1e-9)
+        XCTAssertEqual(SleepStagerV2.remShareCap, 0.28, accuracy: 1e-9)
     }
 }

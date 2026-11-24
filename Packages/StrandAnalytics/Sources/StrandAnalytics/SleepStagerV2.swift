@@ -651,6 +651,31 @@ public enum SleepStagerV2 {
         for i in feats.indices {
             seq[i]["rem"]! -= remLatencyGuard(feats[i].minutesSinceOnset - originMin)
         }
-        return viterbi(seq)
+        return capRemShare(seq, viterbi(seq))
+    }
+
+    /// Ceiling on REM as a share of asleep epochs (adult REM ≈ 20-25 % of total sleep). Above it the REM
+    /// log-emission is lowered uniformly by the smallest offset (16-step bisection on [0, 8]) that brings the
+    /// share back under it; a night at or under the ceiling stages byte-identically. Mirrors Kotlin.
+    static let remShareCap = 0.28
+
+    static func remShare(_ labels: [String]) -> Double {
+        let asleep = labels.filter { $0 != "awake" }.count
+        return asleep == 0 ? 0 : Double(labels.filter { $0 == "rem" }.count) / Double(asleep)
+    }
+
+    static func capRemShare(_ seq: [[String: Double]], _ labels: [String]) -> [String] {
+        if remShare(labels) <= remShareCap { return labels }
+        func shifted(_ d: Double) -> [[String: Double]] {
+            seq.map { m in var c = m; c["rem"]! -= d; return c }
+        }
+        var lo = 0.0, hi = 8.0
+        var best: [String]?
+        for _ in 0..<16 {
+            let mid = (lo + hi) / 2
+            let l = viterbi(shifted(mid))
+            if remShare(l) <= remShareCap { best = l; hi = mid } else { lo = mid }
+        }
+        return best ?? viterbi(shifted(hi))
     }
 }

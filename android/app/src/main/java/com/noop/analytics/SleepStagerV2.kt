@@ -651,6 +651,36 @@ object SleepStagerV2 {
         for (i in feats.indices) {
             seq[i]["rem"] = seq[i]["rem"]!! - remLatencyGuard(feats[i].minutesSinceOnset - originMin)
         }
-        return viterbi(seq)
+        return capRemShare(seq, viterbi(seq))
+    }
+
+    /**
+     * Ceiling on REM as a share of asleep epochs. Adult REM runs about 20-25 % of total sleep; the per-night
+     * z-scored REM emission has no such anchor, so a night whose HR-variability distribution is wide could
+     * hand REM 35-42 % (seen on a WHOOP 4.0 with 1 Hz motion, against a Pixel Watch reading of a normal
+     * share), which then saturated the Rest "restorative" term. Above the ceiling the REM log-emission is
+     * lowered uniformly by the smallest offset that brings the share back under it, so the epochs with the
+     * weakest REM evidence fall back to their next-best stage (almost always light). A night at or under
+     * the ceiling stages byte-identically. Swift twin: `SleepStagerV2.remShareCap`.
+     */
+    internal const val remShareCap = 0.28
+
+    internal fun remShare(labels: List<String>): Double {
+        val asleep = labels.count { it != "awake" }
+        return if (asleep == 0) 0.0 else labels.count { it == "rem" }.toDouble() / asleep
+    }
+
+    private fun capRemShare(seq: List<Map<String, Double>>, labels: List<String>): List<String> {
+        if (remShare(labels) <= remShareCap) return labels
+        fun shifted(d: Double) = seq.map { m -> HashMap(m).also { it["rem"] = it["rem"]!! - d } }
+        var lo = 0.0
+        var hi = 8.0
+        var best: List<String>? = null
+        repeat(16) {
+            val mid = (lo + hi) / 2.0
+            val l = viterbi(shifted(mid))
+            if (remShare(l) <= remShareCap) { best = l; hi = mid } else lo = mid
+        }
+        return best ?: viterbi(shifted(hi))
     }
 }

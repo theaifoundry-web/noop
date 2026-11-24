@@ -30,6 +30,17 @@ public enum ChargeBaselines {
     /// import.
     public static let windowDays: Int = 21
 
+    /// Minimum asleep minutes for an own night to feed a Charge baseline. A nap-only day carries a
+    /// daytime-like resting HR and HRV and would drag every baseline toward wakefulness, so it is a missing
+    /// night for the fold. A night with no sleep total (HR-only fallback) is kept. Mirrors Kotlin.
+    public static let minBaselineSleepMin: Double = 180.0
+
+    /// `value` when the night is long enough to feed a baseline, else nil. Mirrors Kotlin.
+    public static func baselineNightValue(_ value: Double?, totalSleepMin: Double?) -> Double? {
+        if let t = totalSleepMin, t < minBaselineSleepMin { return nil }
+        return value
+    }
+
     /// One metric's nightly history for a Charge baseline, oldest first, ready for
     /// `Baselines.foldHistory(_:dayKeys:cfg:baselineEpoch:)`, plus the counts the diagnostic line reports.
     public struct History: Equatable, Sendable {

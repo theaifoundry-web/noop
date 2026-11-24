@@ -1941,10 +1941,12 @@ final class IntelligenceEngine: ObservableObject {
             let res = scan.result
             readOwnerByDay[res.daily.day] = (scan.readOwner, scan.hrRows)
             resolvedScoreOwnerByDay[res.daily.day] = scan.readOwner
-            nightlyHrvByDay[res.daily.day] = res.daily.avgHrv
-            nightlyRhrByDay[res.daily.day] = res.daily.restingHr.map(Double.init)
-            nightlyRespByDay[res.daily.day] = res.daily.respRateBpm
-            nightlySkinByDay[res.daily.day] = res.nightlySkinTempC
+            // A nap-only day is a missing night for the baselines (ChargeBaselines.minBaselineSleepMin).
+            let tsm = res.daily.totalSleepMin
+            nightlyHrvByDay[res.daily.day] = ChargeBaselines.baselineNightValue(res.daily.avgHrv, totalSleepMin: tsm)
+            nightlyRhrByDay[res.daily.day] = ChargeBaselines.baselineNightValue(res.daily.restingHr.map(Double.init), totalSleepMin: tsm)
+            nightlyRespByDay[res.daily.day] = ChargeBaselines.baselineNightValue(res.daily.respRateBpm, totalSleepMin: tsm)
+            nightlySkinByDay[res.daily.day] = ChargeBaselines.baselineNightValue(res.nightlySkinTempC, totalSleepMin: tsm)
             // #103: carry the SpO₂ candidate @82 nightly mean into pass 2 for metricSeries persistence.
             // nil when the toggle is OFF or the night had no in-band @82 readings.
             if let cand = scan.spo2Candidate {
@@ -2652,7 +2654,9 @@ final class IntelligenceEngine: ObservableObject {
             sleepConsistency: VitalityEngine.sleepConsistency(nightlyHours: vNights),
             rmssd: vHRVs.isEmpty ? nil : IntelligenceEngine.medianOf(vHRVs),
             rmssdNorm: VitalityEngine.rmssdNorm(forAge: Double(profile.age)),
-            steps: vSteps.isEmpty ? nil : vSteps.reduce(0, +) / Double(vSteps.count))
+            steps: vSteps.isEmpty ? nil : vSteps.reduce(0, +) / Double(vSteps.count),
+            bmi: VitalityEngine.bmiOrNil(weightKg: profile.weightKg, heightCm: profile.heightCm),
+            restingHRIsSleeping: true)
         if let vRes = VitalityEngine.compute(vInputs) {
             let satKey = IntelligenceEngine.saturdayKey(onOrBefore: newestDay)
             _ = try? await store.upsertMetricSeries([

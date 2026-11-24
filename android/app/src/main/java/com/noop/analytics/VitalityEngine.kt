@@ -31,6 +31,12 @@ object VitalityEngine {
         val rmssd: Double? = null,
         val rmssdNorm: Double? = null,
         val steps: Double? = null,
+        /** Body-mass index (kg/m²) from the profile; null drops the factor. */
+        val bmi: Double? = null,
+        /** True when [restingHR] is the SLEEPING resting HR NOOP banks nightly. The 65 bpm reference is an
+         *  awake resting rate, so a sleeping value is lifted by
+         *  [FitnessAgeEngine.sleepingToSeatedRhrOffsetBpm] first; without it everyone read younger. */
+        val restingHRIsSleeping: Boolean = false,
     )
 
     data class Contribution(val key: String, val label: String, val lnHazard: Double)
@@ -77,7 +83,8 @@ object VitalityEngine {
     fun contributions(inputs: Inputs): List<Contribution> {
         val out = ArrayList<Contribution>()
         inputs.restingHR?.let {
-            out.add(Contribution("rhr", "Resting heart rate", ((it - 65) / 10) * 0.100))
+            val rhr = if (inputs.restingHRIsSleeping) FitnessAgeEngine.seatedEquivalentRhr(it) else it
+            out.add(Contribution("rhr", "Resting heart rate", ((rhr - 65) / 10) * 0.100))
         }
         val vo2 = inputs.vo2max; val exp = inputs.expectedVO2max
         if (vo2 != null && exp != null && exp > 0) {
@@ -98,8 +105,18 @@ object VitalityEngine {
             val deficit = (7000 - it.coerceIn(0.0, 11000.0)) / 1000
             out.add(Contribution("steps", "Daily steps", deficit.coerceIn(-4.0, 4.0) * 0.064))
         }
+        inputs.bmi?.takeIf { it > 0 }?.let {
+            // Above 25 kg/m² each +5 carries HR ≈ 1.31 (ln ≈ 0.270), Global BMI Mortality Collaboration,
+            // Lancet 2016. One-sided and capped at 40: the low-BMI arm is confounded by illness. Body
+            // composition was absent from Body Age entirely, so an overweight wearer never aged on it.
+            out.add(Contribution("bmi", "Body mass index", ((it.coerceIn(25.0, 40.0) - 25.0) / 5.0) * 0.270))
+        }
         return out
     }
+
+    /** BMI (kg/m²) from profile weight/height, or null when either is unset. */
+    fun bmiOrNull(weightKg: Double, heightCm: Double): Double? =
+        if (weightKg > 0 && heightCm > 0) FitnessAgeEngine.bmi(weightKg, heightCm) else null
 
     /** Full Vitality + Body Age. Returns null until at least [minFactors] inputs are present. */
     fun compute(inputs: Inputs): Result? {

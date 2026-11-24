@@ -79,4 +79,26 @@ class VitalityEngineTest {
             .first { it.key == "rhr" }
         assertTrue(high.lnHazard > 0)
     }
+
+    // Sleeping-RHR lift + BMI factor (mirrors Swift VitalityEngineTests)
+    @Test fun sleepingRestingHrIsLiftedBeforeTheReference() {
+        val asleep = VitalityEngine.contributions(VitalityEngine.Inputs(chronoAge = 40.0, restingHR = 55.0, restingHRIsSleeping = true))
+        assertEquals(-0.05, asleep.first { it.key == "rhr" }.lnHazard, 1e-9)
+        val awake = VitalityEngine.contributions(VitalityEngine.Inputs(chronoAge = 40.0, restingHR = 55.0))
+        assertEquals(-0.10, awake.first { it.key == "rhr" }.lnHazard, 1e-9)
+    }
+
+    @Test fun bmiAddsHazardOnlyAbove25() {
+        fun ln(b: Double) = VitalityEngine.contributions(VitalityEngine.Inputs(chronoAge = 40.0, bmi = b)).first { it.key == "bmi" }.lnHazard
+        assertEquals(0.0, ln(22.0), 1e-9)
+        assertEquals(0.0, ln(25.0), 1e-9)
+        assertEquals(0.27, ln(30.0), 1e-9)
+        assertEquals(0.81, ln(45.0), 1e-9) // capped at 40
+        assertTrue(VitalityEngine.contributions(VitalityEngine.Inputs(chronoAge = 40.0)).none { it.key == "bmi" })
+    }
+
+    @Test fun bmiOrNullNeedsBothMeasurements() {
+        assertEquals(29.069, VitalityEngine.bmiOrNull(85.0, 171.0)!!, 1e-3)
+        assertNull(VitalityEngine.bmiOrNull(0.0, 171.0))
+    }
 }

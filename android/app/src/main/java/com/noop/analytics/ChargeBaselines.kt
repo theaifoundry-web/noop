@@ -35,6 +35,19 @@ object ChargeBaselines {
     const val windowDays: Int = 21
 
     /**
+     * Minimum asleep minutes for an own night to feed a Charge baseline. A day whose only sleep is a short
+     * nap (an evening doze on the day a strap is first paired, say) carries a daytime-like resting HR and
+     * HRV; folded in as a "night" it drags every baseline toward wakefulness, so every real night after it
+     * scores near the top of the range. Such a day is a missing night for the fold (skip-and-hold), while
+     * the day itself is still scored. A night with no sleep total (an HR-only fallback) is kept.
+     */
+    const val minBaselineSleepMin: Double = 180.0
+
+    /** [value] when the night is long enough to feed a baseline (see [minBaselineSleepMin]), else null. */
+    fun baselineNightValue(value: Double?, totalSleepMin: Double?): Double? =
+        if (totalSleepMin != null && totalSleepMin < minBaselineSleepMin) null else value
+
+    /**
      * One metric's nightly history for a Charge baseline, oldest first, ready for
      * [Baselines.foldHistory] with day keys, plus the counts the diagnostic line reports.
      */

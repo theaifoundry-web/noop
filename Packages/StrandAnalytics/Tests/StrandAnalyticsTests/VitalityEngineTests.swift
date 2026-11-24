@@ -79,4 +79,29 @@ final class VitalityEngineTests: XCTestCase {
             .first { $0.key == "rhr" }!
         XCTAssertGreaterThan(highRHR.lnHazard, 0)
     }
+
+    // MARK: - Sleeping-RHR lift + BMI factor (mirrors Kotlin VitalityEngineTest)
+
+    func testSleepingRestingHrIsLiftedBeforeTheReference() {
+        let asleep = VitalityEngine.contributions(.init(chronoAge: 40, restingHR: 55, restingHRIsSleeping: true))
+        XCTAssertEqual(asleep.first { $0.key == "rhr" }!.lnHazard, -0.05, accuracy: 1e-9)
+        let awake = VitalityEngine.contributions(.init(chronoAge: 40, restingHR: 55))
+        XCTAssertEqual(awake.first { $0.key == "rhr" }!.lnHazard, -0.10, accuracy: 1e-9)
+    }
+
+    func testBmiAddsHazardOnlyAbove25() {
+        func ln(_ b: Double) -> Double {
+            VitalityEngine.contributions(.init(chronoAge: 40, bmi: b)).first { $0.key == "bmi" }!.lnHazard
+        }
+        XCTAssertEqual(ln(22), 0, accuracy: 1e-9)
+        XCTAssertEqual(ln(25), 0, accuracy: 1e-9)
+        XCTAssertEqual(ln(30), 0.27, accuracy: 1e-9)
+        XCTAssertEqual(ln(45), 0.81, accuracy: 1e-9)
+        XCTAssertFalse(VitalityEngine.contributions(.init(chronoAge: 40)).contains { $0.key == "bmi" })
+    }
+
+    func testBmiOrNilNeedsBothMeasurements() {
+        XCTAssertEqual(VitalityEngine.bmiOrNil(weightKg: 85, heightCm: 171)!, 29.069, accuracy: 1e-3)
+        XCTAssertNil(VitalityEngine.bmiOrNil(weightKg: 0, heightCm: 171))
+    }
 }

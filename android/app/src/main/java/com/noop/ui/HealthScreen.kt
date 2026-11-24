@@ -806,7 +806,9 @@ private fun VitalitySection(vm: AppViewModel, days: List<DailyMetric>, profile: 
         VitalityEngine.contributions(VitalityEngine.Inputs(
             chronoAge = profile.age.toDouble(), restingHR = median(rhrs), sleepHours = mean(nights),
             sleepConsistency = VitalityEngine.sleepConsistency(nights),
-            rmssd = median(hrvs), rmssdNorm = VitalityEngine.rmssdNorm(profile.age.toDouble()), steps = mean(steps)))
+            rmssd = median(hrvs), rmssdNorm = VitalityEngine.rmssdNorm(profile.age.toDouble()), steps = mean(steps),
+            bmi = VitalityEngine.bmiOrNull(profile.weightKg, profile.heightCm),
+            restingHRIsSleeping = true))
     }
     val v = vitality; val ba = bodyAge
     if (v != null && ba != null) {

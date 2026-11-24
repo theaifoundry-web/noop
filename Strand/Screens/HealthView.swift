@@ -1223,7 +1223,9 @@ private struct VitalitySection: View {
             sleepConsistency: VitalityEngine.sleepConsistency(nightlyHours: nights),
             rmssd: hrvs.isEmpty ? nil : IntelligenceEngine.medianOf(hrvs),
             rmssdNorm: VitalityEngine.rmssdNorm(forAge: Double(profile.age)),
-            steps: mean(steps)))
+            steps: mean(steps),
+            bmi: VitalityEngine.bmiOrNil(weightKg: profile.weightKg, heightCm: profile.heightCm),
+            restingHRIsSleeping: true))
     }
 
     var body: some View {

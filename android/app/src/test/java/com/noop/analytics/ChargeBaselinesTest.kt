@@ -319,4 +319,14 @@ class ChargeBaselinesTest {
         c=38 anchor=2025-05-08 n=16 first=2025-04-18 last=2025-05-03 seeded=0 own=13 imp=0 nils=3 sum=757.0
         c=39 anchor=2025-10-01 n=14 first=2025-09-11 last=2025-09-24 seeded=1 own=12 imp=8 nils=1 sum=714.5
     """.trimIndent()
+
+    // A nap-only day must not feed the Charge baselines (mirrors Swift ChargeBaselinesTests).
+    @Test fun napOnlyDayIsAMissingNightForTheBaseline() {
+        org.junit.Assert.assertNull(ChargeBaselines.baselineNightValue(49.6, 72.0))
+        org.junit.Assert.assertEquals(80.7, ChargeBaselines.baselineNightValue(80.7, 490.0)!!, 1e-9)
+        org.junit.Assert.assertEquals(80.7, ChargeBaselines.baselineNightValue(80.7, 180.0)!!, 1e-9)
+        // No sleep total (HR-only fallback) keeps the value.
+        org.junit.Assert.assertEquals(61.0, ChargeBaselines.baselineNightValue(61.0, null)!!, 1e-9)
+        org.junit.Assert.assertNull(ChargeBaselines.baselineNightValue(null, 490.0))
+    }
 }

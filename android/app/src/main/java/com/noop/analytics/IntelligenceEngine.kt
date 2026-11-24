@@ -995,10 +995,11 @@ object IntelligenceEngine {
                     // matching the loop's own guard).
                     if (universalSink != null) readOwnerByDay[day] = OwnerRead(cached.owner, cached.hrRows)
                     cached.hrvOverCount?.let { hrvOverCountByDay[day] = it }
-                    nightlyHrvByDay[day] = cached.res.daily.avgHrv
-                    nightlyRhrByDay[day] = cached.res.daily.restingHr?.toDouble()
-                    nightlySkinByDay[day] = cached.res.nightlySkinTempC
-                    nightlyRespByDay[day] = cached.res.daily.respRateBpm
+                    val cachedTsm = cached.res.daily.totalSleepMin
+                    nightlyHrvByDay[day] = ChargeBaselines.baselineNightValue(cached.res.daily.avgHrv, cachedTsm)
+                    nightlyRhrByDay[day] = ChargeBaselines.baselineNightValue(cached.res.daily.restingHr?.toDouble(), cachedTsm)
+                    nightlySkinByDay[day] = ChargeBaselines.baselineNightValue(cached.res.nightlySkinTempC, cachedTsm)
+                    nightlyRespByDay[day] = ChargeBaselines.baselineNightValue(cached.res.daily.respRateBpm, cachedTsm)
                     cached.spo2Candidate?.let { spo2CandidateByDay[day] = it }
                     cached.primaryRhr?.let { primarySessionRHRByDay[day] = it }
                     cached.primaryRhrCoverage?.let { primarySessionRHRCoverageByDay[day] = it }
@@ -1416,10 +1417,12 @@ object IntelligenceEngine {
             // Harvest the baseline-independent nightly aggregates (a day with no detected
             // sleep yields null → recorded as a missing night, i.e. skip-and-hold). The raw
             // streams (hr/rr/...) go out of scope here and are freed before the next night.
-            nightlyHrvByDay[day] = res.daily.avgHrv
-            nightlyRhrByDay[day] = res.daily.restingHr?.toDouble()
-            nightlySkinByDay[day] = res.nightlySkinTempC
-            nightlyRespByDay[day] = res.daily.respRateBpm
+            // A nap-only day is a missing night for the baselines ([ChargeBaselines.minBaselineSleepMin]).
+            val tsm = res.daily.totalSleepMin
+            nightlyHrvByDay[day] = ChargeBaselines.baselineNightValue(res.daily.avgHrv, tsm)
+            nightlyRhrByDay[day] = ChargeBaselines.baselineNightValue(res.daily.restingHr?.toDouble(), tsm)
+            nightlySkinByDay[day] = ChargeBaselines.baselineNightValue(res.nightlySkinTempC, tsm)
+            nightlyRespByDay[day] = ChargeBaselines.baselineNightValue(res.daily.respRateBpm, tsm)
             // #1331 respiratory diagnostic: log each night's breaths/min (or "nil") so a "respiratory not
             // showing" report is explainable from the strap log — a run of nil nights localises when it
             // stopped. Logging only; no scoring change. The Swift twin exists and emits the same line.
@@ -2159,7 +2162,9 @@ object IntelligenceEngine {
             sleepConsistency = VitalityEngine.sleepConsistency(vNights),
             rmssd = if (vHRVs.isEmpty()) null else medianOfDoubles(vHRVs),
             rmssdNorm = VitalityEngine.rmssdNorm(profile.age),
-            steps = if (vSteps.isEmpty()) null else vSteps.average())
+            steps = if (vSteps.isEmpty()) null else vSteps.average(),
+            bmi = VitalityEngine.bmiOrNull(profile.weightKg, profile.heightCm),
+            restingHRIsSleeping = true)
         VitalityEngine.compute(vInputs)?.let { vRes ->
             val satKey = saturdayKeyOnOrBefore(newestDay)
             repo.upsertMetricSeries(listOf(

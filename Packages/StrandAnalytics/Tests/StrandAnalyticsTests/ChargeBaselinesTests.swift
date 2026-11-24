@@ -351,4 +351,13 @@ final class ChargeBaselinesTests: XCTestCase {
     c=38 anchor=2025-05-08 n=16 first=2025-04-18 last=2025-05-03 seeded=0 own=13 imp=0 nils=3 sum=757.0
     c=39 anchor=2025-10-01 n=14 first=2025-09-11 last=2025-09-24 seeded=1 own=12 imp=8 nils=1 sum=714.5
     """
+
+    // A nap-only day must not feed the Charge baselines (mirrors Kotlin ChargeBaselinesTest).
+    func testNapOnlyDayIsAMissingNightForTheBaseline() {
+        XCTAssertNil(ChargeBaselines.baselineNightValue(49.6, totalSleepMin: 72))
+        XCTAssertEqual(ChargeBaselines.baselineNightValue(80.7, totalSleepMin: 490)!, 80.7, accuracy: 1e-9)
+        XCTAssertEqual(ChargeBaselines.baselineNightValue(80.7, totalSleepMin: 180)!, 80.7, accuracy: 1e-9)
+        XCTAssertEqual(ChargeBaselines.baselineNightValue(61, totalSleepMin: nil)!, 61, accuracy: 1e-9)
+        XCTAssertNil(ChargeBaselines.baselineNightValue(nil, totalSleepMin: 490))
+    }
 }

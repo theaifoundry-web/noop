@@ -1225,7 +1225,12 @@ private struct VitalitySection: View {
             rmssdNorm: VitalityEngine.rmssdNorm(forAge: Double(profile.age)),
             steps: mean(steps),
             bmi: VitalityEngine.bmiOrNil(weightKg: profile.weightKg, heightCm: profile.heightCm),
-            restingHRIsSleeping: true))
+            restingHRIsSleeping: true,
+            // The SAME weekly VO₂max resolver the stored Body Age headline used, so the breakdown agrees.
+            vo2max: IntelligenceEngine.weeklyVo2max(gateDays: Array(last7), age: profile.age, sex: profile.sex,
+                                                    waistCm: profile.waistCm, heightCm: profile.heightCm,
+                                                    weightKg: profile.weightKg),
+            expectedVO2max: FitnessAgeEngine.expectedVO2max(age: Double(profile.age), sex: profile.sex)))
     }
 
     var body: some View {

@@ -2275,6 +2275,7 @@
     <string name="today_source_on_device">Sul dispositivo</string>
     <string name="vo2max_method_nes">Sul dispositivo · Nes 2011</string>
     <string name="vo2max_method_uth">Sul dispositivo · Uth 2004</string>
+    <string name="vo2max_method_jackson">Sul dispositivo · Jackson 1990</string>
     <string name="vo2max_method_unknown">Sul dispositivo · Metodo sconosciuto</string>
     <string name="today_source_whoop">Whoop</string>
     <string name="today_source_apple_health">Apple Health</string>

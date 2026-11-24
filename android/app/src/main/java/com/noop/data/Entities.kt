@@ -453,7 +453,9 @@ data class ScoreInputProvenanceRow(
  *  from the user's current profile because a waist measurement may have changed since they were scored. */
 enum class Vo2MaxEstimator(val provenanceId: String) {
     NES("nes"),
-    UTH("uth");
+    UTH("uth"),
+    /** Jackson et al. 1990 non-exercise BMI model: the default when no waist is set. */
+    JACKSON("jackson");
 
     companion object {
         fun fromProvenanceId(value: String?): Vo2MaxEstimator? = entries.firstOrNull {
@@ -461,6 +463,14 @@ enum class Vo2MaxEstimator(val provenanceId: String) {
         }
 
         fun forWaistCm(waistCm: Double): Vo2MaxEstimator = if (waistCm > 0.0) NES else UTH
+
+        /** The estimator `fitnessAgeRows` uses for this profile: Nes with a waist, else Jackson with a
+         *  height and weight, else the Uth HR ratio. The single resolver for value and provenance. */
+        fun forProfile(waistCm: Double, weightKg: Double, heightCm: Double): Vo2MaxEstimator = when {
+            waistCm > 0.0 -> NES
+            weightKg > 0.0 && heightCm > 0.0 -> JACKSON
+            else -> UTH
+        }
     }
 }
 

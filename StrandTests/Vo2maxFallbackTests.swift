@@ -22,18 +22,24 @@ final class Vo2maxFallbackTests: XCTestCase {
         }
     }
 
-    private func vo2maxEst(waistCm: Double) -> Double? {
+    private func vo2maxEst(waistCm: Double, heightCm: Double = 175, weightKg: Double = 80) -> Double? {
         IntelligenceEngine.fitnessAgeRows(
-            gateDays: gate(60), age: 40, sex: "male", waistCm: waistCm, heightCm: 175, weightKg: 80,
+            gateDays: gate(60), age: 40, sex: "male", waistCm: waistCm, heightCm: heightCm, weightKg: weightKg,
             computedId: "my-whoop-noop", satKey: "2026-08-15"
         ).first { $0.key == "vo2max_est" }?.value
     }
 
-    func testNoWaistFallsBackToUthHrRatioEstimate() {
-        let vo2 = vo2maxEst(waistCm: 0)   // no waist → Nes value is nil
-        XCTAssertNotNil(vo2, "without a waist, VO₂max must still be offered via the Uth fallback")
-        // Uth: 15.3 × Tanaka(40)=180 / RHR 60 = 45.9
-        XCTAssertEqual(vo2!, 15.3 * StrainScorer.tanakaHRmax(age: 40) / 60.0, accuracy: 1e-6)
+    func testNoWaistUsesTheJacksonBmiModel() {
+        let vo2 = vo2maxEst(waistCm: 0)
+        let pai = FitnessAgeEngine.physicalActivityIndexFromStrain(activeDaysPerWeek: 7, meanActiveStrain: 50)
+        let expected = FitnessAgeEngine.estimateVO2maxJackson(
+            age: 40, sex: "male", bmi: 80 / (1.75 * 1.75), paRating: FitnessAgeEngine.paRatingFromPaIndex(pai))
+        XCTAssertEqual(vo2!, expected, accuracy: 1e-6)
+    }
+
+    func testNoWaistNoBodyFallsBackToUthOnSeatedEquivalentRhr() {
+        let vo2 = vo2maxEst(waistCm: 0, heightCm: 0, weightKg: 0)
+        XCTAssertEqual(vo2!, 15.3 * StrainScorer.tanakaHRmax(age: 40) / 65.0, accuracy: 1e-6)
     }
 
     func testWaistSetUsesTheNesWaistBasedEstimate() {
@@ -42,7 +48,7 @@ final class Vo2maxFallbackTests: XCTestCase {
         let paIndex = FitnessAgeEngine.physicalActivityIndexFromStrain(activeDaysPerWeek: 7, meanActiveStrain: 50)
         // With a waist the persisted value is the Nes waist-based estimate…
         XCTAssertEqual(nes, FitnessAgeEngine.estimateVO2max(age: 40, sex: "male", waistCm: 90,
-                                                            restingHR: 60, paIndex: paIndex), accuracy: 1e-6)
+                                                            restingHR: 65, paIndex: paIndex), accuracy: 1e-6)
         // …and it differs from the Uth HR-ratio fallback.
         XCTAssertGreaterThan(abs(nes - uth), 0.01)
     }
@@ -56,8 +62,10 @@ final class Vo2maxFallbackTests: XCTestCase {
             computedId: "my-whoop-noop", satKey: "2026-08-22")
 
         let uth = IntelligenceEngine.vo2MaxProvenance(points: uthRows, waistCm: 0).first
+        let jackson = IntelligenceEngine.vo2MaxProvenance(points: uthRows, waistCm: 0, weightKg: 80, heightCm: 175).first
         let nes = IntelligenceEngine.vo2MaxProvenance(points: nesRows, waistCm: 90).first
         XCTAssertEqual(uth?.sourceId, Vo2MaxEstimator.uth.rawValue)
+        XCTAssertEqual(jackson?.sourceId, Vo2MaxEstimator.jackson.rawValue)
         XCTAssertEqual(uth?.day, "2026-08-15")
         XCTAssertEqual(uth?.key, "vo2max_est")
         XCTAssertEqual(nes?.sourceId, Vo2MaxEstimator.nes.rawValue)

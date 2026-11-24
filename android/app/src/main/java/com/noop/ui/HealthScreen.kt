@@ -808,7 +808,10 @@ private fun VitalitySection(vm: AppViewModel, days: List<DailyMetric>, profile: 
             sleepConsistency = VitalityEngine.sleepConsistency(nights),
             rmssd = median(hrvs), rmssdNorm = VitalityEngine.rmssdNorm(profile.age.toDouble()), steps = mean(steps),
             bmi = VitalityEngine.bmiOrNull(profile.weightKg, profile.heightCm),
-            restingHRIsSleeping = true))
+            restingHRIsSleeping = true,
+            // The SAME weekly VO₂max resolver the stored Body Age headline used, so the breakdown agrees.
+            vo2max = com.noop.analytics.IntelligenceEngine.weeklyVo2max(last7, profile.toUserProfile()),
+            expectedVO2max = com.noop.analytics.FitnessAgeEngine.expectedVO2max(profile.age.toDouble(), profile.sex)))
     }
     val v = vitality; val ba = bodyAge
     if (v != null && ba != null) {

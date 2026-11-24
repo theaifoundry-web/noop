@@ -28,8 +28,17 @@ public struct ScoreInputProvenanceRow: Equatable, Codable, Sendable {
 public enum Vo2MaxEstimator: String, Codable, Sendable {
     case nes
     case uth
+    /// Jackson et al. 1990 non-exercise BMI model: the default when no waist is set.
+    case jackson
 
     public static func forWaistCm(_ waistCm: Double) -> Self { waistCm > 0 ? .nes : .uth }
+
+    /// Nes with a waist, else Jackson with a height and weight, else Uth. Mirrors Kotlin `forProfile`.
+    public static func forProfile(waistCm: Double, weightKg: Double, heightCm: Double) -> Self {
+        if waistCm > 0 { return .nes }
+        if weightKg > 0 && heightCm > 0 { return .jackson }
+        return .uth
+    }
 }
 
 extension WhoopStore {

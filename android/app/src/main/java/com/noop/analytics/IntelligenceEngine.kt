@@ -2144,14 +2144,15 @@ object IntelligenceEngine {
         if (faPts.isNotEmpty()) {
             repo.upsertMetricSeriesWithProvenance(
                 rows = faPts,
-                provenance = vo2MaxProvenance(faPts, profile.waistCm, computedId),
+                provenance = vo2MaxProvenance(faPts, profile.waistCm, computedId, profile.weightKg, profile.heightCm),
             )
         }
 
         // ── Vitality / Body Age (Phase 7) , weekly, keyed to the week's Saturday ──
         // Roll the last 7 days' wearable signals into the mortality-hazard model; VitalityEngine gates on
-        // ≥3 inputs. VO₂max is omitted (fitness is Fitness Age's headline); Vitality leans on resting HR,
-        // sleep duration + regularity, HRV-vs-age-norm, and steps.
+        // ≥3 inputs. Resting HR, sleep duration + regularity, HRV-vs-age-norm, steps, BMI, and the weekly
+        // VO₂max estimate against the FRIEND age/sex median (cardiorespiratory fitness is the strongest
+        // single mortality predictor of the set, so leaving it out let an unfit wearer read young).
         val vNights = fa7.mapNotNull { it.totalSleepMin }.map { it / 60.0 }.filter { it > 0 }
         val vHRVs = fa7.mapNotNull { it.avgHrv }
         val vSteps = fa7.mapNotNull { it.steps }.map { it.toDouble() }
@@ -2164,7 +2165,9 @@ object IntelligenceEngine {
             rmssdNorm = VitalityEngine.rmssdNorm(profile.age),
             steps = if (vSteps.isEmpty()) null else vSteps.average(),
             bmi = VitalityEngine.bmiOrNull(profile.weightKg, profile.heightCm),
-            restingHRIsSleeping = true)
+            restingHRIsSleeping = true,
+            vo2max = weeklyVo2max(fa7, profile),
+            expectedVO2max = FitnessAgeEngine.expectedVO2max(profile.age, profile.sex))
         VitalityEngine.compute(vInputs)?.let { vRes ->
             val satKey = saturdayKeyOnOrBefore(newestDay)
             repo.upsertMetricSeries(listOf(
@@ -2735,18 +2738,36 @@ object IntelligenceEngine {
             // DailyMetric.restingHr is the SLEEPING resting HR; the Nes reference is awake + seated.
             restingHRIsSleeping = true) ?: return emptyList()
         val rows = mutableListOf(MetricSeriesRow(deviceId = computedId, day = satKey, key = "fitness_age", value = res.fitnessAge))
-        // #1391: offer a VO₂max even without a waist. res.vo2max is the Nes 2011 waist-based estimate (null
-        // when no waist is set). Fall back to the Uth 2004 HR-ratio estimate (15.3·HRmax/RHR — waist-free,
-        // the SAME formula the calorie path already uses), so any user past the age+RHR fitness-age gate gets
-        // a (rougher) VO₂max instead of a blank. HRmax via the shared Tanaka estimator (no HR history here →
-        // age-predicted); RHR = the same median the Nes value used. Both persist under "vo2max_est"; the card
-        // labels it "Estimated". Mirrors the Swift twin.
-        val vo2: Double? = res.vo2max ?: run {
-            val hrmax: Double = StrainScorer.estimateHRmax(emptyList<Double>(), profile.age).first
-            Calories.vo2maxFor(hrmax, medianOfDoubles(rhrs))
-        }
+        // #1391: a VO₂max is offered with or without a waist, from the ONE resolver [weeklyVo2max] that Body
+        // Age reads too: Nes 2011 with a waist, else Jackson 1990 (BMI + activity), else the Uth HR ratio.
+        // Persists under "vo2max_est"; the card labels it "Estimated". Mirrors the Swift twin.
+        val vo2: Double? = weeklyVo2max(gateDays, profile)
         if (vo2 != null) rows.add(MetricSeriesRow(deviceId = computedId, day = satKey, key = "vo2max_est", value = vo2))
         return rows
+    }
+
+    /**
+     * The weekly VO₂max estimate for [gateDays] (the same last-7 the Fitness Age gate reads), or null with
+     * no resting-HR night or no age. Estimator per [Vo2MaxEstimator.forProfile]: Nes 2011 with a waist,
+     * Jackson 1990 non-exercise BMI model with height + weight, else Uth 2004. Every branch reads the
+     * SEATED-EQUIVALENT resting HR (the nightly value is a sleeping rate). Shared by the stored
+     * `vo2max_est`, the Body Age headline and its breakdown so the three cannot disagree.
+     */
+    fun weeklyVo2max(gateDays: List<DailyMetric>, profile: UserProfile): Double? {
+        val rhrs = gateDays.mapNotNull { it.restingHr }.map { it.toDouble() }
+        if (rhrs.isEmpty() || profile.age <= 0) return null
+        val rhr = FitnessAgeEngine.seatedEquivalentRhr(medianOfDoubles(rhrs))
+        val strains = gateDays.mapNotNull { it.strain }.filter { it >= 30.0 }
+        val meanStrain = if (strains.isEmpty()) 0.0 else strains.average()
+        val pai = FitnessAgeEngine.physicalActivityIndexFromStrain(strains.size, meanStrain)
+        return when (Vo2MaxEstimator.forProfile(profile.waistCm, profile.weightKg, profile.heightCm)) {
+            Vo2MaxEstimator.NES -> FitnessAgeEngine.estimateVO2max(profile.age, profile.sex, profile.waistCm, rhr, pai)
+            Vo2MaxEstimator.JACKSON -> FitnessAgeEngine.estimateVO2maxJackson(
+                profile.age, profile.sex, FitnessAgeEngine.bmi(profile.weightKg, profile.heightCm),
+                FitnessAgeEngine.paRatingFromPaIndex(pai))
+            Vo2MaxEstimator.UTH -> Calories.vo2maxFor(
+                StrainScorer.estimateHRmax(emptyList<Double>(), profile.age).first, rhr)
+        }?.coerceAtLeast(10.0)
     }
 
     /** Method metadata for a newly computed VO₂max point. Empty when [rows] contains no VO₂max value.
@@ -2754,13 +2775,14 @@ object IntelligenceEngine {
      *  profile because changing/removing a waist is a legitimate transition between estimators. */
     fun vo2MaxProvenance(
         rows: List<MetricSeriesRow>, waistCm: Double, computedId: String,
+        weightKg: Double = 0.0, heightCm: Double = 0.0,
     ): List<ScoreInputProvenanceRow> = rows.firstOrNull { it.key == "vo2max_est" }?.let { point ->
         listOf(
             ScoreInputProvenanceRow(
                 deviceId = computedId,
                 day = point.day,
                 key = point.key,
-                sourceId = Vo2MaxEstimator.forWaistCm(waistCm).provenanceId,
+                sourceId = Vo2MaxEstimator.forProfile(waistCm, weightKg, heightCm).provenanceId,
             ),
         )
     }.orEmpty()
@@ -2785,7 +2807,7 @@ object IntelligenceEngine {
         if (rows.isNotEmpty()) {
             repo.upsertMetricSeriesWithProvenance(
                 rows = rows,
-                provenance = vo2MaxProvenance(rows, profile.waistCm, computedId),
+                provenance = vo2MaxProvenance(rows, profile.waistCm, computedId, profile.weightKg, profile.heightCm),
             )
         }
         return rows.isNotEmpty()

@@ -21,18 +21,29 @@ class Vo2maxFallbackTest {
     }
 
     @Test
-    fun noWaist_fallsBackToUthHrRatioEstimate() {
-        val profile = UserProfile(age = 40.0, sex = "male", waistCm = 0.0)   // no waist → Nes value is null
+    fun noWaist_usesTheJacksonBmiModel() {
+        val profile = UserProfile(age = 40.0, sex = "male", waistCm = 0.0, weightKg = 90.0, heightCm = 175.0)
         val rows = IntelligenceEngine.fitnessAgeRows(gate(rhr = 60), profile, "my-whoop-noop", "2026-08-15")
         val vo2 = rows.firstOrNull { it.key == "vo2max_est" }
-        assertNotNull("without a waist, VO₂max must still be offered via the Uth fallback", vo2)
-        // Uth: 15.3 × Tanaka(40)=180 / RHR 60 = 45.9
-        assertEquals(15.3 * StrainScorer.tanakaHRmax(40.0) / 60.0, vo2!!.value, 1e-6)
+        assertNotNull("without a waist, VO₂max must still be offered", vo2)
+        // PA-index from 7 days at strain 50 = 5 × 1.667 = 8.33 → PA-R 5.0; BMI 29.39.
+        val pai = FitnessAgeEngine.physicalActivityIndexFromStrain(7, 50.0)
+        val expected = FitnessAgeEngine.estimateVO2maxJackson(40.0, "male", 90.0 / (1.75 * 1.75),
+            FitnessAgeEngine.paRatingFromPaIndex(pai))
+        assertEquals(expected, vo2!!.value, 1e-6)
+    }
+
+    @Test
+    fun noWaistNoBody_fallsBackToUthOnSeatedEquivalentRhr() {
+        val profile = UserProfile(age = 40.0, sex = "male", waistCm = 0.0, weightKg = 0.0, heightCm = 0.0)
+        val rows = IntelligenceEngine.fitnessAgeRows(gate(rhr = 60), profile, "my-whoop-noop", "2026-08-15")
+        // Uth: 15.3 × Tanaka(40) / (60 asleep + 5) bpm.
+        assertEquals(15.3 * StrainScorer.tanakaHRmax(40.0) / 65.0, rows.first { it.key == "vo2max_est" }.value, 1e-6)
     }
 
     @Test
     fun waistSet_usesTheNesWaistBasedEstimate() {
-        val noWaist = UserProfile(age = 40.0, sex = "male", waistCm = 0.0)
+        val noWaist = UserProfile(age = 40.0, sex = "male", waistCm = 0.0, weightKg = 0.0, heightCm = 0.0)
         val withWaist = UserProfile(age = 40.0, sex = "male", waistCm = 90.0, heightCm = 175.0, weightKg = 80.0)
         val uth = IntelligenceEngine.fitnessAgeRows(gate(60), noWaist, "my-whoop-noop", "2026-08-15")
             .first { it.key == "vo2max_est" }.value
@@ -40,7 +51,7 @@ class Vo2maxFallbackTest {
             .first { it.key == "vo2max_est" }.value
         // With a waist the persisted value is the Nes waist-based estimate (waist term present)…
         val paIndex = FitnessAgeEngine.physicalActivityIndexFromStrain(7, 50.0)
-        assertEquals(FitnessAgeEngine.estimateVO2max(40.0, "male", 90.0, 60.0, paIndex), nes, 1e-6)
+        assertEquals(FitnessAgeEngine.estimateVO2max(40.0, "male", 90.0, 65.0, paIndex), nes, 1e-6)
         // …and it is a different number from the Uth HR-ratio fallback.
         assertTrue("Nes (waist) and Uth (HR-ratio) estimates should differ", abs(nes - uth) > 0.01)
     }
@@ -50,6 +61,14 @@ class Vo2maxFallbackTest {
         val computedId = "my-whoop-noop"
         val noWaist = UserProfile(age = 40.0, sex = "male", waistCm = 0.0)
         val withWaist = UserProfile(age = 40.0, sex = "male", waistCm = 90.0)
+        val noBody = UserProfile(age = 40.0, sex = "male", waistCm = 0.0, weightKg = 0.0, heightCm = 0.0)
+        val jacksonRows = IntelligenceEngine.fitnessAgeRows(gate(60), noWaist, computedId, "2026-08-08")
+        val jackson = IntelligenceEngine.vo2MaxProvenance(
+            jacksonRows, noWaist.waistCm, computedId, noWaist.weightKg, noWaist.heightCm).single()
+        assertEquals(Vo2MaxEstimator.JACKSON, Vo2MaxEstimator.fromProvenanceId(jackson.sourceId))
+        val uthRows0 = IntelligenceEngine.fitnessAgeRows(gate(60), noBody, computedId, "2026-08-15")
+        assertEquals("uth", IntelligenceEngine.vo2MaxProvenance(
+            uthRows0, noBody.waistCm, computedId, noBody.weightKg, noBody.heightCm).single().sourceId)
         val uthRows = IntelligenceEngine.fitnessAgeRows(gate(60), noWaist, computedId, "2026-08-15")
         val nesRows = IntelligenceEngine.fitnessAgeRows(gate(60), withWaist, computedId, "2026-08-22")
 

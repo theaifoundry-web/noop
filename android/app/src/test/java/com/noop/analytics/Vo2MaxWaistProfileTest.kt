@@ -63,10 +63,12 @@ class Vo2MaxWaistProfileTest {
      * ...and names which estimator the waist-free pass used, so a future change to either formula fails
      * here loudly instead of quietly moving one branch of a value the card presents as a single number.
      */
-    @Test fun theWaistFreeValueIsTheUthHrRatio() {
+    @Test fun theWaistFreeValueIsTheJacksonBmiModel() {
         val without = vo2(IntelligenceEngine.fitnessAgeRows(week(), profile(0.0), computedId, satKey))
-        val hrmax = StrainScorer.estimateHRmax(emptyList(), 40.0).first
-        assertEquals(Calories.vo2maxFor(hrmax, 43.0)!!, without!!, 0.001)
+        val pai = FitnessAgeEngine.physicalActivityIndexFromStrain(7, 120.0)
+        val expected = FitnessAgeEngine.estimateVO2maxJackson(
+            40.0, "male", FitnessAgeEngine.bmi(78.0, 182.0), FitnessAgeEngine.paRatingFromPaIndex(pai))
+        assertEquals(expected, without!!, 0.001)
     }
 
     /**
@@ -79,6 +81,7 @@ class Vo2MaxWaistProfileTest {
             age = 40.0, sex = "male", restingHR = 43.0,
             paIndex = FitnessAgeEngine.physicalActivityIndexFromStrain(7, 120.0),
             waistCm = 92.0,
+            restingHRIsSleeping = true,
         )?.vo2max
         assertNotNull(nes)
         assertEquals(nes!!, withWaist!!, 0.001)

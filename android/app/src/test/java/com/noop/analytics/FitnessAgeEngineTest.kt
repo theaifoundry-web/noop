@@ -130,4 +130,28 @@ class FitnessAgeEngineTest {
 
     @Test fun computeWithoutWaistOrSleepFlagUnchanged() =
         assertEquals(28.33, FitnessAgeEngine.compute(40.0, "male", 50.0, 10.0)!!.fitnessAge, 0.05)
+
+    // Jackson 1990 non-exercise model + FRIEND expected VO2max
+    @Test fun jacksonBmiModel() {
+        assertEquals(39.023, FitnessAgeEngine.estimateVO2maxJackson(40.0, "male", 25.0, 3.0), 1e-3)
+        assertEquals(28.036, FitnessAgeEngine.estimateVO2maxJackson(40.0, "female", 25.0, 3.0), 1e-3)
+        assertEquals(33.5295, FitnessAgeEngine.estimateVO2maxJackson(40.0, "nonbinary", 25.0, 3.0), 1e-3)
+        // PA-R is clamped to the 0-7 scale.
+        assertEquals(FitnessAgeEngine.estimateVO2maxJackson(40.0, "male", 25.0, 7.0),
+            FitnessAgeEngine.estimateVO2maxJackson(40.0, "male", 25.0, 12.0), 1e-9)
+    }
+
+    @Test fun paRatingMapsReferencePeerToLevel3() {
+        assertEquals(3.0, FitnessAgeEngine.paRatingFromPaIndex(5.0), 1e-9)
+        assertEquals(0.0, FitnessAgeEngine.paRatingFromPaIndex(0.0), 1e-9)
+        assertEquals(7.0, FitnessAgeEngine.paRatingFromPaIndex(15.0), 1e-9)
+    }
+
+    @Test fun expectedVo2maxIsTheFriendMedian() {
+        assertEquals(48.0, FitnessAgeEngine.expectedVO2max(22.0, "male"), 1e-9)
+        assertEquals(47.44, FitnessAgeEngine.expectedVO2max(26.0, "male"), 1e-9)
+        assertEquals(33.9, FitnessAgeEngine.expectedVO2max(30.0, "female"), 1e-9)
+        assertEquals(18.3, FitnessAgeEngine.expectedVO2max(85.0, "female"), 1e-9)
+        assertEquals(42.8, FitnessAgeEngine.expectedVO2max(25.0, "nonbinary"), 1e-9)
+    }
 }

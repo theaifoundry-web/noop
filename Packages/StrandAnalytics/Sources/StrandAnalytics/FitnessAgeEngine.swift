@@ -138,6 +138,41 @@ public enum FitnessAgeEngine {
         return frequency * intensityDuration
     }
 
+    // MARK: - Jackson et al. 1990 non-exercise VO₂max (BMI model). Mirrors Kotlin.
+    // VO₂max = 56.363 + 1.921·PA-R − 0.381·age − 0.754·BMI + 10.987·gender (1 male, 0 female),
+    // Med Sci Sports Exerc 22(6):863-870. Used when no waist is set.
+
+    /// Jackson 1990 BMI-model VO₂max (ml/kg/min). Non-binary takes the midpoint of the sex term.
+    public static func estimateVO2maxJackson(age: Double, sex: String, bmi: Double, paRating: Double) -> Double {
+        let g: Double
+        switch sex.lowercased() { case "male": g = 1; case "female": g = 0; default: g = 0.5 }
+        return 56.363 + 1.921 * min(7, max(0, paRating)) - 0.381 * age - 0.754 * bmi + 10.987 * g
+    }
+
+    /// NASA/Jackson PA-R (0–7) from the HUNT PA-index (0–15): 0.6 per point, capped at 7. Mirrors Kotlin.
+    public static func paRatingFromPaIndex(_ paIndex: Double) -> Double { min(7, max(0, paIndex * 0.6)) }
+
+    /// Age/sex expected VO₂max: FRIEND registry 50th percentile (Kaminsky 2015, Table 3), interpolated
+    /// between decade midpoints, flat outside 25–75; non-binary averages the two. Mirrors Kotlin.
+    public static func expectedVO2max(age: Double, sex: String) -> Double {
+        let ages: [Double] = [25, 35, 45, 55, 65, 75]
+        let men: [Double] = [48.0, 42.4, 37.8, 32.6, 28.2, 24.4]
+        let women: [Double] = [37.6, 30.2, 26.7, 23.4, 20.0, 18.3]
+        func interp(_ v: [Double]) -> Double {
+            if age <= ages[0] { return v[0] }
+            if age >= ages[ages.count - 1] { return v[v.count - 1] }
+            for i in 1..<ages.count where age <= ages[i] {
+                return v[i - 1] + (v[i] - v[i - 1]) * (age - ages[i - 1]) / (ages[i] - ages[i - 1])
+            }
+            return v[v.count - 1]
+        }
+        switch sex.lowercased() {
+        case "male": return interp(men)
+        case "female": return interp(women)
+        default: return (interp(men) + interp(women)) / 2
+        }
+    }
+
     /// Seated-equivalent resting HR for the Nes equation from a sleeping resting HR.
     public static func seatedEquivalentRhr(_ sleepingRestingHR: Double) -> Double {
         sleepingRestingHR + sleepingToSeatedRhrOffsetBpm

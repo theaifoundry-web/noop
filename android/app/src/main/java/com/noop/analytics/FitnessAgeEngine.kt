@@ -80,6 +80,57 @@ object FitnessAgeEngine {
         return fa.coerceIn(minAge, maxAge)
     }
 
+    // ── Jackson et al. 1990 non-exercise VO₂max (BMI model) ──────────────────────────────────────
+    // VO₂max = 56.363 + 1.921·PA-R − 0.381·age − 0.754·BMI + 10.987·gender (1 male, 0 female),
+    // Med Sci Sports Exerc 22(6):863-870, validated against treadmill VO₂max (SEE ≈ 5 ml/kg/min).
+    // Used when no waist is set. Unlike the Uth HR ratio it carries body mass, which is what an
+    // overweight, low-activity wearer's VO₂max mostly hinges on; Uth reads such a person as fit
+    // whenever their (sleeping) resting HR is low.
+    private const val jacksonIntercept = 56.363
+    private const val jacksonPAR = 1.921
+    private const val jacksonAge = 0.381
+    private const val jacksonBMI = 0.754
+    private const val jacksonMale = 10.987
+
+    /** Jackson 1990 BMI-model VO₂max (ml/kg/min). Non-binary takes the midpoint of the sex term. */
+    fun estimateVO2maxJackson(age: Double, sex: String, bmi: Double, paRating: Double): Double {
+        val g = when (sex.lowercase()) { "male" -> 1.0; "female" -> 0.0; else -> 0.5 }
+        return jacksonIntercept + jacksonPAR * paRating.coerceIn(0.0, 7.0) - jacksonAge * age -
+            jacksonBMI * bmi + jacksonMale * g
+    }
+
+    /**
+     * NASA/Jackson PA-R (0–7) from the HUNT PA-index (0–15). PA-R 3 is "over 1 hour of activity a week",
+     * the level of the HUNT reference peer (PA-index 5), so the scale is 0.6 PA-R per PA-index point,
+     * capped at 7 ("over 3 hours a week"). An approximate mapping between two questionnaires, documented
+     * so it can be revisited.
+     */
+    fun paRatingFromPaIndex(paIndex: Double): Double = (paIndex * 0.6).coerceIn(0.0, 7.0)
+
+    /**
+     * Age/sex expected VO₂max: the FRIEND registry 50th percentile (Kaminsky et al., Mayo Clin Proc
+     * 2015, Table 3, treadmill CPX), linearly interpolated between decade midpoints and held flat outside
+     * 25–75. Non-binary takes the mean of the two curves. The reference Body Age compares VO₂max against.
+     */
+    fun expectedVO2max(age: Double, sex: String): Double {
+        val ages = doubleArrayOf(25.0, 35.0, 45.0, 55.0, 65.0, 75.0)
+        val men = doubleArrayOf(48.0, 42.4, 37.8, 32.6, 28.2, 24.4)
+        val women = doubleArrayOf(37.6, 30.2, 26.7, 23.4, 20.0, 18.3)
+        fun interp(v: DoubleArray): Double {
+            if (age <= ages.first()) return v.first()
+            if (age >= ages.last()) return v.last()
+            for (i in 1 until ages.size) if (age <= ages[i]) {
+                return v[i - 1] + (v[i] - v[i - 1]) * (age - ages[i - 1]) / (ages[i] - ages[i - 1])
+            }
+            return v.last()
+        }
+        return when (sex.lowercase()) {
+            "male" -> interp(men)
+            "female" -> interp(women)
+            else -> (interp(men) + interp(women)) / 2.0
+        }
+    }
+
     /** Seated-equivalent resting HR for the Nes equation from a SLEEPING resting HR. */
     fun seatedEquivalentRhr(sleepingRestingHR: Double): Double = sleepingRestingHR + sleepingToSeatedRhrOffsetBpm
 

@@ -198,4 +198,24 @@ final class FitnessAgeEngineTests: XCTestCase {
         XCTAssertEqual(r!.fitnessAge, 52.466, accuracy: 1e-3)
         XCTAssertEqual(r!.vo2max!, 41.109, accuracy: 1e-3)
     }
+
+    // MARK: - Jackson 1990 non-exercise model + FRIEND expected VO2max (mirrors Kotlin)
+
+    func testJacksonBmiModel() {
+        XCTAssertEqual(FitnessAgeEngine.estimateVO2maxJackson(age: 40, sex: "male", bmi: 25, paRating: 3), 39.023, accuracy: 1e-3)
+        XCTAssertEqual(FitnessAgeEngine.estimateVO2maxJackson(age: 40, sex: "female", bmi: 25, paRating: 3), 28.036, accuracy: 1e-3)
+        XCTAssertEqual(FitnessAgeEngine.estimateVO2maxJackson(age: 40, sex: "nonbinary", bmi: 25, paRating: 3), 33.5295, accuracy: 1e-3)
+    }
+
+    func testPaRatingMapsReferencePeerToLevel3() {
+        XCTAssertEqual(FitnessAgeEngine.paRatingFromPaIndex(5), 3, accuracy: 1e-9)
+        XCTAssertEqual(FitnessAgeEngine.paRatingFromPaIndex(15), 7, accuracy: 1e-9)
+    }
+
+    func testExpectedVo2maxIsTheFriendMedian() {
+        XCTAssertEqual(FitnessAgeEngine.expectedVO2max(age: 22, sex: "male"), 48.0, accuracy: 1e-9)
+        XCTAssertEqual(FitnessAgeEngine.expectedVO2max(age: 26, sex: "male"), 47.44, accuracy: 1e-9)
+        XCTAssertEqual(FitnessAgeEngine.expectedVO2max(age: 30, sex: "female"), 33.9, accuracy: 1e-9)
+        XCTAssertEqual(FitnessAgeEngine.expectedVO2max(age: 25, sex: "nonbinary"), 42.8, accuracy: 1e-9)
+    }
 }

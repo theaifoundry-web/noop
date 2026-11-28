@@ -788,7 +788,13 @@ private fun VitalitySection(vm: AppViewModel, days: List<DailyMetric>, profile: 
             vm.repo.latestMetricComputedUnion(vm.activeStrapId, "body_age")?.value
         }.getOrNull()
     }
-    val contributions = remember(days, profile.age) {
+    // Fork: smart-scale body composition and blood age from the Lab Book feed Body Age too.
+    var extras by remember { mutableStateOf<com.noop.analytics.BodyExtras.Values?>(null) }
+    LaunchedEffect(days) {
+        extras = com.noop.analytics.BodyExtrasLoader.load(vm.repo, System.currentTimeMillis() / 1000L,
+            profile.heightCm, profile.sex, profile.age.toDouble())
+    }
+    val contributions = remember(days, profile.age, extras) {
         val last7 = days.takeLast(7)
         val nights = last7.mapNotNull { it.totalSleepMin }.map { it / 60.0 }.filter { it > 0 }
         val hrvs = last7.mapNotNull { it.avgHrv }
@@ -811,13 +817,15 @@ private fun VitalitySection(vm: AppViewModel, days: List<DailyMetric>, profile: 
             restingHRIsSleeping = true,
             // The SAME weekly VO₂max resolver the stored Body Age headline used, so the breakdown agrees.
             vo2max = com.noop.analytics.IntelligenceEngine.weeklyVo2max(last7, profile.toUserProfile()),
-            expectedVO2max = com.noop.analytics.FitnessAgeEngine.expectedVO2max(profile.age.toDouble(), profile.sex)))
+            expectedVO2max = com.noop.analytics.FitnessAgeEngine.expectedVO2max(profile.age.toDouble(), profile.sex),
+            extras = extras))
     }
     val v = vitality; val ba = bodyAge
     if (v != null && ba != null) {
         Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
             SectionHeader("Vitality", overline = "Weekly", trailing = "Body Age ${ba.roundToInt()}")
             VitalityHero(vitality = v, bodyAge = ba, chronoAge = profile.age, contributions = contributions)
+            BodyAgeBreakdownCard(contributions = contributions, extras = extras, chronoAge = profile.age)
         }
     }
 }

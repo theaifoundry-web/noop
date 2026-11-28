@@ -2181,7 +2181,9 @@ object IntelligenceEngine {
             bmi = VitalityEngine.bmiOrNull(profile.weightKg, profile.heightCm),
             restingHRIsSleeping = true,
             vo2max = weeklyVo2max(fa7, profile),
-            expectedVO2max = FitnessAgeEngine.expectedVO2max(profile.age, profile.sex))
+            expectedVO2max = FitnessAgeEngine.expectedVO2max(profile.age, profile.sex),
+            // Fork: smart-scale body composition and the blood age (PhenoAge) from the Lab Book.
+            extras = BodyExtrasLoader.load(repo, System.currentTimeMillis() / 1000L, profile.heightCm, profile.sex, profile.age))
         VitalityEngine.compute(vInputs)?.let { vRes ->
             val satKey = saturdayKeyOnOrBefore(newestDay)
             repo.upsertMetricSeries(listOf(

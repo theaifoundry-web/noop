@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.Chat
 import com.noop.analytics.WeeklyReport
 import com.noop.analytics.WeeklyReportStore
 import java.time.LocalDate
@@ -130,7 +131,7 @@ private fun ReportCard(r: WeeklyReport, title: String, expandedDefault: Boolean,
             Overline(if (live) "Focus for the rest of the week" else "For next week")
             r.nextWeek.forEachIndexed { i, s -> Text("${i + 1}. $s", style = NoopType.subhead, color = Palette.textPrimary) }
             Spacer(Modifier.padding(2.dp))
-            PrimaryActionButton("Talk it through with the coach", androidx.compose.material.icons.Icons.Filled.AutoAwesome) { onDiscuss() }
+            PrimaryActionButton("Talk it through with the coach", androidx.compose.material.icons.Icons.Filled.Chat) { onDiscuss() }
             Text("General guidance, not medical advice.", style = NoopType.caption, color = Palette.textTertiary)
         }
     }

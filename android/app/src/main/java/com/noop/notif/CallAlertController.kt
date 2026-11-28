@@ -20,8 +20,10 @@ internal object CallAlertController {
      *  PHONE_STATE=IDLE broadcast can be dropped, and a VoIP notification can be removed without
      *  onNotificationRemoved. Without this, a leaked token makes `start()` see `wasInactive = false`
      *  forever and silently swallow the NEXT call's alert until a process restart. Auto-clear after
-     *  this window (re-armed on each sign of life from a call source). */
-    private const val MAX_RING_WINDOW_MS = 60_000L
+     *  this window (re-armed on each sign of life from a call source). Calls now buzz until answered or
+     *  declined, so this is only the safety net for a lost stop event: three minutes is longer than any
+     *  carrier or VoIP app rings before giving up. */
+    private const val MAX_RING_WINDOW_MS = 180_000L
 
     private val handler = Handler(Looper.getMainLooper())
     private val policy = CallAlertPolicy()
@@ -59,17 +61,29 @@ internal object CallAlertController {
 
     fun stop(source: CallAlertSource, key: String = source.name) {
         activeTokens.remove("${source.name}:$key")
-        if (activeTokens.isEmpty()) resetLoop()
+        if (activeTokens.isEmpty()) endCall()
     }
 
     fun stopSource(source: CallAlertSource) {
         activeTokens.removeAll { it.startsWith("${source.name}:") }
-        if (activeTokens.isEmpty()) resetLoop()
+        if (activeTokens.isEmpty()) endCall()
     }
 
     fun stopAll() {
         activeTokens.clear()
+        endCall()
+    }
+
+    /** The call was answered, declined or ended. Beyond cancelling future repeats, tell a WHOOP 4.0 to
+     *  stop the graduated pattern it may still be playing: each call buzz is several loops of the ALARM
+     *  preset, so without this the wrist kept vibrating for seconds after the phone was picked up.
+     *  stopHaptics() is a documented, reversible clear on 4.0 and a logged no-op on 5/MG. */
+    private fun endCall() {
+        val buzzed = buzzCount > 0
         resetLoop()
+        if (buzzed) {
+            (appContext as? NoopApplication)?.ble?.stopHaptics()
+        }
     }
 
     private fun maybeBuzz(context: Context) {
@@ -116,16 +130,16 @@ internal object CallAlertController {
 
     private fun sourceEnabled(context: Context, source: CallAlertSource): Boolean {
         if (!NotifPrefs.getBool(context, NotifPrefs.MASTER, false)) return false
-        if (!NotifPrefs.getBool(context, NotifPrefs.CALLS_MASTER, false)) return false
+        if (!NotifPrefs.getBool(context, NotifPrefs.CALLS_MASTER, NotifPrefs.CALLS_DEFAULT)) return false
         return when (source) {
             CallAlertSource.PHONE -> NotifPrefs.getBool(context, NotifPrefs.CALLS_PHONE, false)
-            CallAlertSource.VOIP -> NotifPrefs.getBool(context, NotifPrefs.CALLS_VOIP, false)
+            CallAlertSource.VOIP -> NotifPrefs.getBool(context, NotifPrefs.CALLS_VOIP, NotifPrefs.CALLS_DEFAULT)
         }
     }
 
     private fun deliveryAllowed(context: Context): Boolean {
         if (!NotifPrefs.getBool(context, NotifPrefs.MASTER, false)) return false
-        if (!NotifPrefs.getBool(context, NotifPrefs.CALLS_MASTER, false)) return false
+        if (!NotifPrefs.getBool(context, NotifPrefs.CALLS_MASTER, NotifPrefs.CALLS_DEFAULT)) return false
         if (NotifPrefs.inQuietHours(context)) return false
         val ble = (context.applicationContext as? NoopApplication)?.ble ?: return false
         if (NotifPrefs.getBool(context, NotifPrefs.WORN, true) && !ble.state.value.worn) return false

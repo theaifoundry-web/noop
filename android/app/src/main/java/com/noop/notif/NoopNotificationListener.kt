@@ -27,6 +27,9 @@ class NoopNotificationListener : NotificationListenerService() {
     // and forget it on removal, so a re-ring buzzes again but an updating notification can't storm the strap.
     private val buzzedAlarmKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
+    // Wrist alerts: one buzz per notification, not one per re-post/update (see WristAlertGate).
+    private val wristGate = WristAlertGate()
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val ctx = applicationContext
         val n = sbn.notification ?: return
@@ -76,10 +79,13 @@ class NoopNotificationListener : NotificationListenerService() {
         // Android package-visibility limits mean we can't list every installed app for per-app opt-in.
         if (!NotifPrefs.getBool(ctx, NotifPrefs.MASTER, false)) return
         if (!NotifPrefs.appEnabled(ctx, sbn.packageName) &&
-            !NotifPrefs.getBool(ctx, NotifPrefs.ALL_OTHER, false)) return
+            !NotifPrefs.getBool(ctx, NotifPrefs.ALL_OTHER, NotifPrefs.ALL_OTHER_DEFAULT)) return
 
         // Skip noise: ongoing/foreground-service notifications and group summaries aren't user-facing alerts.
         if (sbn.isOngoing) return
+        // NOOP's own notifications (inactivity, smart alarm, reports) already drive their own wrist cue;
+        // mirroring them again would double-buzz.
+        if (sbn.packageName == ctx.packageName) return
         if ((n.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
         if ((n.flags and Notification.FLAG_FOREGROUND_SERVICE) != 0) return
 
@@ -88,6 +94,16 @@ class NoopNotificationListener : NotificationListenerService() {
         val ble = (application as? NoopApplication)?.ble ?: return
         // Only-when-worn (default on): don't buzz an empty strap on the desk.
         if (NotifPrefs.getBool(ctx, NotifPrefs.WORN, true) && !ble.state.value.worn) return
+
+        // Every notification buzzes once. Updates of the SAME notification (alert-once refreshes, quick
+        // re-posts) and near-simultaneous bursts are folded into that one buzz, so the strap taps once per
+        // notification instead of replaying the alarm preset for each re-post.
+        val post = WristAlertGate.Post(
+            key = sbn.key,
+            nowMs = System.currentTimeMillis(),
+            onlyAlertOnce = (n.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0,
+        )
+        if (!wristGate.shouldBuzz(post)) return
 
         // Buzz with the app's chosen pattern. send() is a safe no-op if the strap isn't connected.
         ble.buzz(NotifPrefs.appLoops(ctx, sbn.packageName))
@@ -100,5 +116,6 @@ class NoopNotificationListener : NotificationListenerService() {
         // #1115: the alarm/timer is dismissed → forget its key so a genuinely new alarm with a re-used key
         // (some clock apps reuse ids) buzzes again. Cheap no-op for any non-alarm key.
         buzzedAlarmKeys.remove(sbn.key)
+        wristGate.forget(sbn.key)
     }
 }

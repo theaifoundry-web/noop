@@ -25,4 +25,15 @@ class CallAlertPolicyTest {
         assertFalse(policy.shouldBuzz(active = false, buzzCount = 0, lastBuzzAtMs = null, nowMs = 1_000L))
         assertEquals(null, policy.nextDelayMs(buzzCount = 4))
     }
+
+    @Test
+    fun defaultPolicyKeepsBuzzingUntilTheCallStops() {
+        val ringing = CallAlertPolicy()
+        assertEquals(5_000L, ringing.repeatIntervalMs)
+        // No cap: still buzzing after 30 repeats (2.5 minutes of ringing).
+        assertTrue(ringing.shouldBuzz(active = true, buzzCount = 30, lastBuzzAtMs = 0L, nowMs = 5_000L))
+        assertEquals(5_000L, ringing.nextDelayMs(buzzCount = 30))
+        // Answered or declined: the controller clears the call, and nothing more buzzes.
+        assertFalse(ringing.shouldBuzz(active = false, buzzCount = 30, lastBuzzAtMs = 0L, nowMs = 5_000L))
+    }
 }

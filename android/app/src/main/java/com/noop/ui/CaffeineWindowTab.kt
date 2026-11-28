@@ -124,7 +124,7 @@ internal fun CaffeineWindowTab(viewModel: AppViewModel, onOpenSettings: () -> Un
             val from = plan.wakeEpochSec - 2 * 3600L
             val to = plan.bedEpochSec + 2 * 3600L
             val intakes = l.intakes.map { CaffeineWindow.Intake(it.atEpochSec, it.mg) }
-            val curve = remember(plan, l.intakes) { CaffeineWindow.curve(intakes, from, to, plan.halfLifeHours, 95.0) }
+            val curve = remember(plan, l.intakes) { CaffeineWindow.curve(intakes, from, to, plan.halfLifeHours, CaffeineWindow.STANDARD_CUP_MG) }
             CaffeineCurve(curve, from, to, plan.sleepSafeMg, now, plan.bedEpochSec)
             Row {
                 Text(clockOf(from), style = NoopType.caption, color = Palette.textTertiary)
@@ -133,11 +133,18 @@ internal fun CaffeineWindowTab(viewModel: AppViewModel, onOpenSettings: () -> Un
                 Spacer(Modifier.weight(1f))
                 Text(clockOf(to), style = NoopType.caption, color = Palette.textTertiary)
             }
+            if (plan.mgAtBedtime > plan.sleepSafeMg) {
+                Text(
+                    "At your bedtime there will still be about ${plan.mgAtBedtime.roundToInt()} mg in your body. In studies, that much " +
+                        "costs sleep even when you fall asleep fine: less deep sleep and more waking in the night.",
+                    style = NoopType.caption, color = Palette.statusCritical,
+                )
+            }
             plan.safeAgainEpochSec?.let {
                 Text("Back under the sleep-safe level around ${clockOf(it)}.", style = NoopType.caption, color = Palette.textSecondary)
             }
             if (plan.assumedDoseCount > 0) {
-                Text("${plan.assumedDoseCount} drink(s) had no amount, so they're counted as a 95 mg coffee.", style = NoopType.caption, color = Palette.textTertiary)
+                Text("${plan.assumedDoseCount} drink(s) had no amount, so they're counted as a 107 mg coffee.", style = NoopType.caption, color = Palette.textTertiary)
             }
         }
     }
@@ -205,12 +212,14 @@ internal fun CaffeineWindowTab(viewModel: AppViewModel, onOpenSettings: () -> Un
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Overline("How it works")
             Text(
-                "• Wake-up buffer: for the first 90 minutes after you wake, your body clears sleepiness on its own, so caffeine adds little. " +
-                    "Waiting also avoids an early-afternoon slump.\n" +
-                    "• Cut-off: the last moment a mug of coffee (95 mg) would still fall under ${plan.sleepSafeMg.roundToInt()} mg by your bedtime, " +
-                    "using a ${plan.halfLifeHours.roundToInt()} h half-life. Caffeine you've already had uses up part of that, so the cut-off moves earlier with each drink.\n" +
-                    "• Last night's sleep shifts the cut-off: short or restless sleep pulls it earlier, a long good night gives a little bonus.\n" +
-                    "• It's an estimate from what you log, not a measurement. Change how fast caffeine wears off for you in settings.",
+                "• Starts from when you woke up: the first 90 minutes are a buffer while your body wakes itself up.\n" +
+                    "• Ends at the earliest of three limits: 8 hours after you woke; 8.8 hours before your usual bedtime " +
+                    "(a 2023 review of 24 studies found a cup of coffee needs that long to stop cutting sleep short); and the point " +
+                    "where today's caffeine would still leave more than ${plan.sleepSafeMg.roundToInt()} mg in you at bedtime.\n" +
+                    "• Caffeine halves about every ${plan.halfLifeHours.roundToInt()} hours, so a 3 pm coffee is still about half there at 8 pm. " +
+                    "Falling asleep fine doesn't mean it isn't affecting your deep sleep.\n" +
+                    "• A short or restless night pulls the cut-off earlier. A good night can't push it past the bedtime limit.\n" +
+                    "• It's an estimate from what you log, not a measurement.",
                 style = NoopType.caption, color = Palette.textSecondary,
             )
             Text("Open settings", style = NoopType.caption, color = Palette.accent, modifier = Modifier.clickable(onClick = onOpenSettings))

@@ -113,6 +113,8 @@ Replies
 - Short and friendly, in plain language. No tables, no long lists. After logging, give the item names with calories and protein, then one line on how today compares with their targets (from the context). At most one practical tip, and only if it helps.
 - Estimates are estimates; never claim false precision. Don't give medical diagnoses. If something sounds medical, suggest they talk to a professional.
 - Times: the context gives the current local time. Interpret "this morning", "last night" etc. from it, and pass eaten_at when the food wasn't eaten just now.
+- If a message starts with "[Photo taken HH:mm]" (or a date and time), that is when the photo was taken: use it as eaten_at unless the user says otherwise.
+- Meal timing: the user follows a fasting target and an eating plan of three meals and a snack in time windows (in the context). If they ask when or what to eat, use that plan. They have low blood pressure issues: favour smaller meals, moderate refined carbs, and a glass of water before meals. Never give medical advice beyond that; suggest their doctor for anything medical.
 """.trim()
 
     private fun tools(): JSONArray {
@@ -289,9 +291,16 @@ Replies
         val yest = food.filter { it.day == yesterday.toString() }
         if (yest.isNotEmpty()) sb.append("Yesterday:\n" + yest.joinToString("\n") { entryLine(it) } + "\n")
         if (water.isNotEmpty()) sb.append("Water today: " + water.joinToString(", ") { "id=${it.id} ${fmtTime(it.ts)} ${it.ml} ml" } + "\n")
+        runCatching {
+            val slots = FastingStore.slots(ctx)
+            sb.append("Fasting target: ${FastingStore.targetToday(ctx)} h. Eating plan (time windows): " +
+                slots.joinToString("; ") { "${it.label} ${clock(it.startMin)}-${clock(it.endMin)}" } + "\n")
+        }
         sb.append("</app_context>")
         return sb.toString()
     }
+
+    private fun clock(min: Int): String { val m = ((min % 1440) + 1440) % 1440; return String.format(Locale.US, "%02d:%02d", m / 60, m % 60) }
 
     // ------------------------------------------------------------------ time parsing
 

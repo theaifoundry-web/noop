@@ -13,16 +13,17 @@ import kotlin.math.pow
  *  1. WAKE-UP BUFFER: for the first [Inputs.bufferMinutes] after waking (default 90) the body is still
  *     clearing sleep pressure on its own, so caffeine is better held back. Yellow.
  *  2. OPEN WINDOW: from the end of the buffer until the CUT-OFF. Green.
- *  3. CUT-OFF: the latest moment a standard drink ([Inputs.standardDoseMg], default 95 mg ≈ a mug of brewed
+ *  3. CUT-OFF: the latest moment a standard drink ([Inputs.standardDoseMg], default 107 mg ≈ a 250 ml brewed
  *     coffee) could be taken and still leave the total caffeine in the body at bedtime under the
- *     sleep-safe level ([Inputs.sleepSafeMg], default 40 mg). It is DYNAMIC: caffeine already on board
+ *     sleep-safe level ([Inputs.sleepSafeMg], default 30 mg). It is DYNAMIC: caffeine already on board
  *     uses up part of that budget, so every logged drink pulls the cut-off earlier. If what is already
  *     on board will still be above the sleep-safe level at bedtime, there is no cut-off left: red.
  *  4. SLEEP ADJUSTMENT: last night's sleep nudges the cut-off — a short or poor night pulls it earlier
  *     (more sensitive to caffeine, and the next night matters more); a long, efficient, well-recovered
  *     night earns a small bonus.
  *
- * Caffeine is modelled as first-order elimination with a half-life the user picks (fast / typical / slow).
+ * Caffeine is modelled as first-order elimination with the adult-average 5 h half-life (chosen for the
+ * user: most people don't know their own clearance speed).
  * It is an estimate from what was logged, not a measurement.
  */
 object CaffeineWindow {
@@ -40,7 +41,7 @@ object CaffeineWindow {
 
     enum class SleepAdjustment(val label: String, val minutes: Int, val explain: String) {
         NONE("Normal", 0, "Last night looked normal, so your usual cut-off applies."),
-        BONUS("Bonus", 30, "You slept long and well, so your cut-off is 30 minutes later today."),
+        BONUS("Bonus", 15, "You slept long and well, so you get up to 15 minutes more today, but never past the research limit before bed."),
         EARLY("Early cut-off", -60, "Last night was short or restless, so your cut-off is an hour earlier to protect tonight."),
         GO_EASY("Go easy", -90, "Last night was very short. Keep caffeine light today and stop early to catch up on sleep tonight."),
         UNKNOWN("No sleep data", 0, "No sleep found for last night, so your usual cut-off applies."),
@@ -58,9 +59,21 @@ object CaffeineWindow {
         val metabolism: Metabolism = Metabolism.TYPICAL,
         val adjustment: SleepAdjustment = SleepAdjustment.NONE,
         val bufferMinutes: Int = 90,
-        val standardDoseMg: Double = 95.0,
-        val sleepSafeMg: Double = 40.0,
+        val standardDoseMg: Double = STANDARD_CUP_MG,
+        val sleepSafeMg: Double = SLEEP_SAFE_MG,
+        /** Latest cup no later than this many hours after waking, however late bedtime is. */
+        val maxHoursAfterWake: Double = MAX_HOURS_AFTER_WAKE,
     )
+
+    /** Gardiner et al. 2023 (Sleep Med Rev meta-analysis): a 250 ml coffee ≈ 107 mg. */
+    const val STANDARD_CUP_MG = 107.0
+    /** Same review: that cup needs ≥ 8.8 h before bed to avoid losing sleep time. */
+    const val MIN_HOURS_BEFORE_BED = 8.8
+    /** What a 107 mg cup leaves after ~9 h at a 5 h half-life (~31 mg); also what a 217 mg
+     *  pre-workout leaves after the review's 13.2 h (~35 mg). Rounded down to stay on the safe side. */
+    const val SLEEP_SAFE_MG = 30.0
+    /** Daytime cap anchored on waking: caffeine is a morning-to-early-afternoon tool. */
+    const val MAX_HOURS_AFTER_WAKE = 8.0
 
     data class Plan(
         val wakeEpochSec: Long,
@@ -123,7 +136,13 @@ object CaffeineWindow {
         val existingAtBed = levelAt(intakes, bed, h, input.standardDoseMg)
 
         val adj = input.adjustment.minutes * 60L
-        fun clampCut(t: Long?): Long? = t?.let { min(it + adj, bed - 2 * 3600L) }
+        // Three limits, the earliest wins:
+        //  - the dose budget (what is already on board must still fall under the sleep-safe level),
+        //  - the wake anchor (no later than maxHoursAfterWake after getting up),
+        //  - the research floor (never closer than 8.8 h to bed; a good night can't buy past it).
+        val wakeCap = wake + (input.maxHoursAfterWake * 3600).toLong()
+        val researchCap = bed - (MIN_HOURS_BEFORE_BED * 3600).toLong()
+        fun clampCut(t: Long?): Long? = t?.let { min(min(it, wakeCap) + adj, researchCap + min(0L, adj)) }
         val cutoff = clampCut(latestDoseTime(bed, existingAtBed, input.standardDoseMg, input.sleepSafeMg, h))
         val baseCutoff = clampCut(latestDoseTime(bed, 0.0, input.standardDoseMg, input.sleepSafeMg, h))
 

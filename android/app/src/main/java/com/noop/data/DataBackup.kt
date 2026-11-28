@@ -569,6 +569,166 @@ object DataBackup {
         return ImportResult.NeedsRestart
     }
 
+    // ── Merge restore (fork) ─────────────────────────────────────────────────────────────
+    //
+    // "Replace" (importFrom) swaps the whole database for the backup, which throws away everything
+    // recorded since the backup was taken, including the nights a fresh install has already synced.
+    // "Add to my data" copies every row the backup has that this phone doesn't, and keeps every row
+    // this phone already has. Raw samples, sleeps, daily scores and journal rows all have natural
+    // keys (device + time or device + day), so INSERT OR IGNORE merges them without duplicates.
+
+    /** Rows added and tables left alone by the last [mergeFrom], for the result message. */
+    data class MergeSummary(val rowsAdded: Long, val tablesSkipped: List<String>)
+
+    @Volatile var lastMergeSummary: MergeSummary? = null
+        private set
+
+    private val MERGE_SKIP_TABLES = setOf("room_master_table", "android_metadata", "sqlite_sequence")
+
+    fun mergeFrom(context: Context, uri: Uri, allowOversize: Boolean = false): ImportResult {
+        val appContext = context.applicationContext
+        val resolver = appContext.contentResolver
+        lastMergeSummary = null
+
+        val header = ByteArray(16)
+        try {
+            val read = resolver.openInputStream(uri)?.use { readFully(it, header) }
+                ?: return ImportResult.Failed("Could not open the chosen file.")
+            if (read < 4) return ImportResult.Failed("That file is not a NOOP backup.")
+        } catch (e: IOException) {
+            return ImportResult.Failed("Could not read the chosen file: ${e.message}")
+        }
+
+        val staged = File(appContext.cacheDir, "merge-extract.sqlite")
+        try {
+            try {
+                when (stageBackupSqlite(resolver.openInputStream(uri), header, staged, null,
+                                        allowOversize = allowOversize)) {
+                    StageResult.OK -> Unit
+                    StageResult.CANNOT_OPEN -> return ImportResult.Failed("Could not open the chosen file.")
+                    StageResult.NO_DB_IN_ZIP ->
+                        return ImportResult.Failed("The backup archive doesn't contain a database file.")
+                    StageResult.ENTRY_TOO_LARGE -> return ImportResult.TooLarge(
+                        "The backup archive is too large to restore safely.",
+                        MAX_BACKUP_SQLITE_BYTES,
+                    )
+                    StageResult.NOT_A_BACKUP -> return ImportResult.Failed(
+                        "That file is not a NOOP backup - it doesn't look like a .noopbak archive or a SQLite database."
+                    )
+                }
+            } catch (e: IOException) {
+                return ImportResult.Failed("Could not read the chosen file: ${e.message}")
+            }
+
+            if (!isValidSqliteHeader(staged)) {
+                return ImportResult.Failed("The backup archive doesn't contain a valid NOOP database.")
+            }
+            if (backupOriginOf(sqliteTableNames(staged)) != BackupOrigin.ANDROID) {
+                return ImportResult.Failed(
+                    "This isn't a backup from the Android NOOP app, so it can't be added to your data here.",
+                )
+            }
+            sqliteQuickCheckFailure(staged)?.let { complaint ->
+                return ImportResult.Failed(
+                    "This backup file is damaged, so nothing was added. Your current data is untouched. " +
+                        "(SQLite: ${readableComplaint(complaint)})",
+                )
+            }
+            val backupVersion = runCatching {
+                SQLiteDatabase.openDatabase(staged.path, null, SQLiteDatabase.OPEN_READONLY).use { it.version }
+            }.getOrDefault(0)
+            if (backupVersion > WhoopDatabase.SCHEMA_VERSION) {
+                return ImportResult.Failed(
+                    "This backup was made by a newer version of NOOP. Update the app first, then try again.",
+                )
+            }
+
+            // Make sure the live store exists and is fully migrated, then release Room's handles so
+            // this connection is the only one while it writes.
+            runCatching { WhoopDatabase.get(appContext).openHelper.writableDatabase }
+            WhoopDatabase.close()
+
+            val dbFile = appContext.getDatabasePath(WhoopDatabase.DB_NAME)
+            var added = 0L
+            val skipped = mutableListOf<String>()
+            val db = try {
+                SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READWRITE)
+            } catch (e: Exception) {
+                return ImportResult.Failed("Couldn't open your current data to add the backup: ${e.message}")
+            }
+            try {
+                db.execSQL("ATTACH DATABASE ? AS bk", arrayOf(staged.path))
+                try {
+                    val liveTables = mergeTableNames(db, "main")
+                    val backupTables = mergeTableNames(db, "bk")
+                    db.beginTransaction()
+                    try {
+                        for (table in backupTables) {
+                            if (table in MERGE_SKIP_TABLES || table !in liveTables) continue
+                            val liveCols = mergeColumns(db, "main", table)
+                            val backupCols = mergeColumns(db, "bk", table).map { it.name }.toSet()
+                            val cols = liveCols.map { it.name }.filter { it in backupCols }
+                            if (cols.isEmpty()) continue
+                            // A table keyed by a bare row number can't be merged safely: the same number
+                            // means different rows on the two sides. Copy it only into an empty table.
+                            val pk = liveCols.filter { it.pk > 0 }
+                            val rowIdKeyed = pk.size == 1 && pk[0].type.equals("INTEGER", ignoreCase = true)
+                            if (rowIdKeyed && mergeCount(db, "main", table) > 0L) {
+                                if (mergeCount(db, "bk", table) > 0L) skipped += table
+                                continue
+                            }
+                            val list = cols.joinToString(",") { "\"$it\"" }
+                            try {
+                                db.execSQL(
+                                    "INSERT OR IGNORE INTO main.\"$table\" ($list) SELECT $list FROM bk.\"$table\"",
+                                )
+                                added += db.compileStatement("SELECT changes()").use { it.simpleQueryForLong() }
+                            } catch (e: Exception) {
+                                Log.w("DataBackup", "merge: skipped $table", e)
+                                skipped += table
+                            }
+                        }
+                        db.setTransactionSuccessful()
+                    } finally {
+                        db.endTransaction()
+                    }
+                } finally {
+                    runCatching { db.execSQL("DETACH DATABASE bk") }
+                }
+            } catch (e: Exception) {
+                return ImportResult.Failed("Couldn't add the backup, and your data is unchanged: ${e.message}")
+            } finally {
+                runCatching { db.close() }
+            }
+            lastMergeSummary = MergeSummary(added, skipped)
+            runCatching {
+                com.noop.ui.NoopPrefs.of(appContext).edit()
+                    .putLong("backup.lastRestoreAt", System.currentTimeMillis() / 1000L).apply()
+            }
+            return ImportResult.NeedsRestart
+        } finally {
+            staged.delete()
+        }
+    }
+
+    private data class MergeColumn(val name: String, val type: String, val pk: Int)
+
+    private fun mergeTableNames(db: SQLiteDatabase, schema: String): Set<String> =
+        db.rawQuery("SELECT name FROM $schema.sqlite_master WHERE type='table'", null).use { c ->
+            buildSet { while (c.moveToNext()) add(c.getString(0)) }
+        }
+
+    private fun mergeColumns(db: SQLiteDatabase, schema: String, table: String): List<MergeColumn> =
+        db.rawQuery("PRAGMA $schema.table_info(\"$table\")", null).use { c ->
+            val n = c.getColumnIndexOrThrow("name")
+            val t = c.getColumnIndexOrThrow("type")
+            val p = c.getColumnIndexOrThrow("pk")
+            buildList { while (c.moveToNext()) add(MergeColumn(c.getString(n), c.getString(t) ?: "", c.getInt(p))) }
+        }
+
+    private fun mergeCount(db: SQLiteDatabase, schema: String, table: String): Long =
+        db.compileStatement("SELECT COUNT(*) FROM $schema.\"$table\"").use { it.simpleQueryForLong() }
+
     // ── Container staging (pure file/stream layer, unit-tested under real file I/O) ──────
 
     /** Outcome of [stageBackupSqlite]: the SQLite was staged, or why it wasn't. */

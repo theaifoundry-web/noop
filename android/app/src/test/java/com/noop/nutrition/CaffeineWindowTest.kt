@@ -22,18 +22,31 @@ class CaffeineWindowTest {
         assertEquals(CaffeineWindow.Phase.BEFORE_WAKE, plan(wake - 60).phase)
     }
 
-    @Test fun cutoffIsAboutEightHoursBeforeBedForTypicalMetabolism() {
+    @Test fun cutoffIsAtLeastNineHoursBeforeBed() {
         val p = plan(wake + 3600)
         val hoursBefore = (bed - p.cutoffEpochSec!!) / 3600.0
-        // 95 mg -> 40 mg with a 5 h half-life = 5 * log2(95/40) ≈ 6.2 h
-        assertEquals(6.24, hoursBefore, 0.1)
+        // 107 mg -> 30 mg with a 5 h half-life = 5 * log2(107/30) ≈ 9.2 h, beyond the 8.8 h research floor
+        assertEquals(9.17, hoursBefore, 0.05)
+        assertTrue(hoursBefore >= CaffeineWindow.MIN_HOURS_BEFORE_BED)
+    }
+
+    @Test fun lateBedtimeStillCappedByWakeTime() {
+        val lateBed = wake + 19 * 3600L
+        val p = CaffeineWindow.plan(CaffeineWindow.Inputs(wake + 3600, wake, lateBed, emptyList()))
+        assertEquals(wake + 8 * 3600L, p.cutoffEpochSec)
     }
 
     @Test fun drinksPullTheCutoffEarlier() {
         val base = plan(wake + 3 * 3600).cutoffEpochSec!!
-        val withCoffee = plan(wake + 3 * 3600, listOf(CaffeineWindow.Intake(wake + 2 * 3600, 200.0))).cutoffEpochSec
+        val withCoffee = plan(wake + 3 * 3600, listOf(CaffeineWindow.Intake(wake + 2 * 3600, 100.0))).cutoffEpochSec
         assertNotNull(withCoffee)
         assertTrue(withCoffee!! < base)
+    }
+
+    @Test fun afternoonCoffeeLeavesTooMuchAtBedtime() {
+        // A coffee 7 h before bed (the case that "felt fine") still leaves > 30 mg at bedtime.
+        val p = plan(bed - 6 * 3600, listOf(CaffeineWindow.Intake(bed - 7 * 3600, 107.0)))
+        assertTrue(p.mgAtBedtime > CaffeineWindow.SLEEP_SAFE_MG)
     }
 
     @Test fun tooMuchCaffeineClosesTheWindow() {
@@ -48,7 +61,9 @@ class CaffeineWindowTest {
         val now = wake + 3600
         val normal = plan(now).cutoffEpochSec!!
         assertEquals(normal - 3600, plan(now, adj = CaffeineWindow.SleepAdjustment.EARLY).cutoffEpochSec)
-        assertEquals(normal + 1800, plan(now, adj = CaffeineWindow.SleepAdjustment.BONUS).cutoffEpochSec)
+        assertEquals(normal + 900, plan(now, adj = CaffeineWindow.SleepAdjustment.BONUS).cutoffEpochSec)
+        // A bonus never crosses the 8.8 h research floor.
+        assertTrue(bed - plan(now, adj = CaffeineWindow.SleepAdjustment.BONUS).cutoffEpochSec!! >= (8.8 * 3600).toLong())
     }
 
     @Test fun unknownDoseCountsAsStandard() {

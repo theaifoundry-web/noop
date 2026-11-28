@@ -70,7 +70,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /** Tabs of the Nutrition screen. */
-internal enum class NutritionTab(val label: String) { TODAY("Today"), COACH("Coach"), TRENDS("Trends"), CAFFEINE("Caffeine") }
+internal enum class NutritionTab(val label: String) { TODAY("Today"), COACH("Coach"), TRENDS("Trends"), FASTING("Fasting"), CAFFEINE("Caffeine") }
 
 /**
  * Nutrition, water and caffeine — one screen with four tabs:
@@ -105,7 +105,7 @@ fun NutritionScreen(viewModel: AppViewModel, initialTab: String? = null) {
 
     ScreenScaffold(
         title = "Nutrition",
-        subtitle = "Food, water and caffeine. Stored on this phone.",
+        subtitle = "Food, water, fasting and caffeine. Stored on this phone.",
         trailing = {
             IconButton(onClick = { showSettings = true }) {
                 Icon(Icons.Filled.Settings, contentDescription = "Nutrition settings", tint = Palette.textSecondary)
@@ -131,6 +131,7 @@ fun NutritionScreen(viewModel: AppViewModel, initialTab: String? = null) {
             )
             NutritionTab.COACH -> NutritionCoachTab(viewModel = viewModel, openCameraRequest = openCameraRequest, onOpenSettings = { showSettings = true })
             NutritionTab.TRENDS -> NutritionTrendsTab(viewModel = viewModel)
+            NutritionTab.FASTING -> FastingTab()
             NutritionTab.CAFFEINE -> CaffeineWindowTab(viewModel = viewModel, onOpenSettings = { showSettings = true })
         }
         Spacer(Modifier.height(24.dp))
@@ -317,10 +318,18 @@ private fun NutritionTodayTab(
     // ---- NUTRITION
     NoopCard(padding = 18.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Overline("Nutrition")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Overline("Nutrition")
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "Edit calorie target", style = NoopType.caption, color = Palette.accent,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                        .clickable { editTarget = NutrientMetric.CALORIES }.padding(horizontal = 6.dp, vertical = 4.dp),
+                )
+            }
             val kcalT = targets[NutrientMetric.CALORIES] ?: 0.0
             val kcalRes = NutritionPace.evaluate(NutrientMetric.CALORIES, totals.kcal, kcalT, pace)
-            Row(verticalAlignment = Alignment.Bottom) {
+            Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.clickable { editTarget = NutrientMetric.CALORIES }) {
                 Text(totals.kcal.roundToInt().toString(), style = NoopType.number(34f, FontWeight.Bold), color = Palette.textPrimary)
                 Text(if (kcalT > 0) "  of ${kcalT.roundToInt()} kcal" else "  kcal", style = NoopType.subhead, color = Palette.textSecondary, modifier = Modifier.padding(bottom = 6.dp))
                 Spacer(Modifier.weight(1f))
@@ -446,7 +455,10 @@ private fun NutritionTodayTab(
             onConfirm = { customWater = false; addWater(it.roundToInt()) },
         )
     }
-    editTarget?.let { m ->
+    if (editTarget == NutrientMetric.CALORIES) {
+        CalorieTargetDialog(current = targets[NutrientMetric.CALORIES] ?: 0.0, onDismiss = { editTarget = null })
+    }
+    editTarget?.takeIf { it != NutrientMetric.CALORIES }?.let { m ->
         val cur = targets[m] ?: 0.0
         NumberEntryDialog(
             title = "${m.label} target",
@@ -646,7 +658,6 @@ internal fun NutritionSettingsDialog(onDismiss: () -> Unit) {
     var wake by remember { mutableStateOf(window.startMinute.toClock()) }
     var sleep by remember { mutableStateOf(window.endMinute.toClock()) }
     var bed by remember { mutableStateOf(NutritionStore.usualBedMinute(context).toClock()) }
-    var metabolism by remember { mutableStateOf(NutritionStore.metabolism(context)) }
     var keyCleared by remember { mutableStateOf(false) }
 
     fun parseClock(s: String): Int? = runCatching { LocalTime.parse(s.trim().padStart(5, '0')) }.getOrNull()?.let { it.hour * 60 + it.minute }
@@ -713,19 +724,8 @@ internal fun NutritionSettingsDialog(onDismiss: () -> Unit) {
                 Overline("Caffeine")
                 OutlinedTextField(bed, { s -> bed = s.filter { it.isDigit() || it == ':' }.take(5) },
                     label = { Text("Usual bedtime (used when there's no sleep data)") }, singleLine = true, isError = bedM == null, modifier = Modifier.fillMaxWidth())
-                Text("How fast caffeine wears off for you", style = NoopType.subhead, color = Palette.textPrimary)
-                com.noop.nutrition.CaffeineWindow.Metabolism.entries.forEach { m ->
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { metabolism = m }.padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        androidx.compose.material3.RadioButton(selected = metabolism == m, onClick = { metabolism = m })
-                        Column {
-                            Text("${m.label} (half-life ${m.halfLifeHours.roundToInt()} h)", style = NoopType.body, color = Palette.textPrimary)
-                            Text(m.blurb, style = NoopType.caption, color = Palette.textTertiary)
-                        }
-                    }
-                }
+                Text("Caffeine timing is worked out for you from your sleep (adult-average 5 hour half-life). Nothing to choose.",
+                    style = NoopType.caption, color = Palette.textTertiary)
             }
         },
         confirmButton = {
@@ -734,9 +734,76 @@ internal fun NutritionSettingsDialog(onDismiss: () -> Unit) {
                 NutritionStore.setCoachModel(context, model)
                 if (wakeM != null && sleepM != null) NutritionStore.setPaceWindow(context, wakeM, sleepM)
                 if (bedM != null) NutritionStore.setUsualBedMinute(context, bedM)
-                NutritionStore.setMetabolism(context, metabolism)
                 onDismiss()
             }) { Text("Save", color = Palette.accent) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = Palette.textSecondary) } },
+    )
+}
+
+
+/**
+ * Calorie target with a live protein / carbs / fat split worked out from it ([MacroSplit]). The split is
+ * applied by default; untick it to keep the macro targets you set by hand. Each macro can still be
+ * changed on its own afterwards by tapping its row.
+ */
+@Composable
+private fun CalorieTargetDialog(current: Double, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var text by remember { mutableStateOf(if (current > 0) current.roundToInt().toString() else "") }
+    var applySplit by remember { mutableStateOf(true) }
+    val weightKg = remember {
+        val p = context.getSharedPreferences(ProfileStore.PREFS, android.content.Context.MODE_PRIVATE)
+        if (p.contains("weight_kg")) runCatching { ProfileStore(p).weightKg }.getOrNull() else null
+    }
+    val kcal = text.trim().toDoubleOrNull()
+    val valid = kcal != null && kcal >= 0 && kcal <= 8000
+    val split = if (valid && kcal!! > 0) com.noop.nutrition.MacroSplit.recommend(kcal, weightKg) else null
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Palette.surfaceRaised,
+        title = { Text("Calorie target", style = NoopType.headline, color = Palette.textPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Daily calories to aim for. Red when you're behind pace, amber when you go more than 10% over. Enter 0 to turn it off.",
+                    style = NoopType.subhead, color = Palette.textSecondary)
+                OutlinedTextField(
+                    value = text, onValueChange = { s -> text = s.filter { it.isDigit() }.take(5) },
+                    singleLine = true, suffix = { Text("kcal", style = NoopType.body, color = Palette.textSecondary) },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                    isError = text.isNotBlank() && !valid,
+                )
+                if (split != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { applySplit = !applySplit },
+                    ) {
+                        androidx.compose.material3.Checkbox(checked = applySplit, onCheckedChange = { applySplit = it })
+                        Text("Also set protein, carbs and fat from this", style = NoopType.body, color = Palette.textPrimary)
+                    }
+                    Text(
+                        "Protein ${split.protein} g · Carbs ${split.carbs} g · Fat ${split.fat} g",
+                        style = NoopType.subhead, color = if (applySplit) Palette.textPrimary else Palette.textTertiary,
+                    )
+                    Text(
+                        (if (weightKg != null) "Protein is 1.6 g per kg of your body weight" else "Protein is 25% of calories (add your weight in Settings to base it on that)") +
+                            ", fat 30%, carbs the rest. You can still change each one afterwards by tapping it.",
+                        style = NoopType.caption, color = Palette.textTertiary,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = valid, onClick = {
+                val k = kcal ?: return@TextButton
+                NutritionStore.setTarget(context, NutrientMetric.CALORIES, k)
+                if (applySplit && split != null) {
+                    NutritionStore.setTarget(context, NutrientMetric.PROTEIN, split.protein.toDouble())
+                    NutritionStore.setTarget(context, NutrientMetric.CARBS, split.carbs.toDouble())
+                    NutritionStore.setTarget(context, NutrientMetric.FAT, split.fat.toDouble())
+                }
+                onDismiss()
+            }) { Text("Save", color = if (valid) Palette.accent else Palette.textTertiary) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = Palette.textSecondary) } },
     )

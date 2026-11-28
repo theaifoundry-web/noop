@@ -1,0 +1,337 @@
+package com.noop.ui
+
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Coffee
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Photo
+import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.noop.nutrition.NutritionCoach
+import com.noop.nutrition.NutritionCoachSession
+import com.noop.nutrition.NutritionStore
+import kotlinx.coroutines.launch
+import java.io.File
+
+/**
+ * The food coach chat: snap or pick a meal photo, or just type ("2 rotis and dal for lunch"), and Claude
+ * works out the calories and macros, asks about portions if it can't tell, and logs it. It can also change
+ * or delete earlier entries when asked. Every change it makes shows as a card with Undo.
+ */
+@Composable
+internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, onOpenSettings: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val messages by NutritionCoachSession.ui.collectAsStateWithLifecycle()
+    val busy by NutritionCoachSession.busy.collectAsStateWithLifecycle()
+    val error by NutritionCoachSession.error.collectAsStateWithLifecycle()
+    val failedText by NutritionCoachSession.lastFailedText.collectAsStateWithLifecycle()
+    val changes by NutritionStore.changes.collectAsStateWithLifecycle()
+    val hasKey = remember(changes) { NutritionStore.anthropicKey(context) != null }
+
+    var input by rememberSaveable { mutableStateOf("") }
+    var pending by remember { mutableStateOf<Pair<ByteArray, Bitmap>?>(null) }
+    var preparing by remember { mutableStateOf(false) }
+    var cameraUri by remember { mutableStateOf<Uri?>(null) }
+    var photoError by remember { mutableStateOf<String?>(null) }
+
+    fun loadPhoto(uri: Uri) {
+        preparing = true
+        photoError = null
+        scope.launch {
+            val prepared = NutritionCoach.prepareImage(context, uri)
+            preparing = false
+            if (prepared == null) photoError = "Couldn't open that photo. Try another one." else pending = prepared
+        }
+    }
+
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) loadPhoto(uri)
+    }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val uri = cameraUri
+        if (ok && uri != null) loadPhoto(uri)
+    }
+
+    fun launchCamera() {
+        val result = runCatching {
+            val dir = File(context.cacheDir, "food").apply { mkdirs() }
+            // Keep the cache small: only the latest few photos are needed.
+            dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(5)?.forEach { it.delete() }
+            val file = File(dir, "meal_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            cameraUri = uri
+            takePhoto.launch(uri)
+        }
+        if (result.isFailure) photoError = "No camera app available. Pick a photo from your gallery instead."
+    }
+
+    // "Snap a meal" on the Today tab lands here and opens the camera once.
+    var handledCameraRequest by rememberSaveable { mutableStateOf(0) }
+    LaunchedEffect(openCameraRequest, hasKey) {
+        if (openCameraRequest > handledCameraRequest && hasKey) {
+            handledCameraRequest = openCameraRequest
+            launchCamera()
+        }
+    }
+
+    fun send(text: String) {
+        if (busy) return
+        val img = pending
+        if (text.isBlank() && img == null) return
+        input = ""
+        pending = null
+        NutritionCoachSession.lastFailedText.value = null
+        scope.launch { NutritionCoach.send(context, viewModel.repo, text, img) }
+    }
+
+    if (!hasKey) {
+        NoopCard(padding = 20.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.Lock, contentDescription = null, tint = Palette.accent, modifier = Modifier.size(18.dp))
+                    Text("Connect your Anthropic key", style = NoopType.headline, color = Palette.textPrimary)
+                }
+                Text(
+                    "The food coach uses Claude with your own Anthropic API key. Take a photo of your plate and it estimates " +
+                        "calories, protein, carbs and fat, asks about portions when it isn't sure, and logs it for you. " +
+                        "Your key is stored encrypted on this phone.",
+                    style = NoopType.subhead, color = Palette.textSecondary,
+                )
+                NoopButton(text = "Add API key", fullWidth = true, onClick = onOpenSettings)
+                Text("You can still log food by hand on the Today tab.", style = NoopType.caption, color = Palette.textTertiary)
+            }
+        }
+        return
+    }
+
+    // ---- conversation
+    if (messages.isEmpty()) {
+        NoopCard(padding = 18.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = Palette.accent, modifier = Modifier.size(18.dp))
+                    Text("Food coach", style = NoopType.headline, color = Palette.textPrimary)
+                }
+                Text(
+                    "Send a photo of your meal, or describe it. You can also say things like:",
+                    style = NoopType.subhead, color = Palette.textSecondary,
+                )
+                listOf(
+                    "2 rotis, dal and a bowl of rice for lunch",
+                    "I drank a 500 ml bottle of water",
+                    "Change my breakfast oats to a small bowl",
+                    "Delete the biscuits I logged yesterday",
+                    "How am I doing on protein today?",
+                ).forEach { s ->
+                    Text(
+                        "“$s”",
+                        style = NoopType.subhead, color = Palette.accent,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { input = s }.padding(vertical = 4.dp),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+    } else {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Everything the coach logs appears on the Today tab.", style = NoopType.caption, color = Palette.textTertiary, modifier = Modifier.weight(1f))
+            TextButton(enabled = !busy, onClick = { NutritionCoachSession.newChat() }) { Text("New chat", color = Palette.accent) }
+        }
+        Spacer(Modifier.height(6.dp))
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        messages.forEach { m ->
+            when (m.role) {
+                "user" -> UserBubble(m)
+                "note" -> Text(m.text, style = NoopType.caption, color = Palette.textTertiary, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp))
+                else -> AssistantBubble(m, onUndo = { ev ->
+                    scope.launch { NutritionCoach.undo(context, viewModel.repo, ev) }
+                })
+            }
+        }
+        if (busy) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(start = 6.dp)) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Palette.accent)
+                Text("Thinking about your food…", style = NoopType.subhead, color = Palette.textSecondary)
+            }
+        }
+        if (error != null) {
+            NoopCard(padding = 14.dp, tint = Palette.statusCritical.copy(alpha = 0.10f)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(error!!, style = NoopType.subhead, color = Palette.textPrimary)
+                    Row {
+                        if (failedText != null) {
+                            TextButton(onClick = { input = failedText ?: ""; NutritionCoachSession.error.value = null }) { Text("Put my message back", color = Palette.accent) }
+                        }
+                        if (error!!.contains("API key")) {
+                            TextButton(onClick = onOpenSettings) { Text("Settings", color = Palette.accent) }
+                        }
+                        TextButton(onClick = { NutritionCoachSession.error.value = null }) { Text("Dismiss", color = Palette.textTertiary) }
+                    }
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(14.dp))
+
+    // ---- composer
+    NoopCard(padding = 12.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (preparing) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Palette.accent)
+                    Text("Preparing photo…", style = NoopType.caption, color = Palette.textSecondary)
+                }
+            }
+            photoError?.let { Text(it, style = NoopType.caption, color = Palette.statusCritical) }
+            pending?.let { (_, thumb) ->
+                Box {
+                    Image(
+                        bitmap = thumb.asImageBitmap(), contentDescription = "Meal photo to send",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(96.dp).clip(RoundedCornerShape(12.dp)),
+                    )
+                    IconButton(
+                        onClick = { pending = null },
+                        modifier = Modifier.align(Alignment.TopEnd).size(28.dp).clip(RoundedCornerShape(50)).background(Palette.surfaceBase.copy(alpha = 0.7f)),
+                    ) { Icon(Icons.Filled.Close, contentDescription = "Remove photo", tint = Palette.textPrimary, modifier = Modifier.size(16.dp)) }
+                }
+            }
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it.take(2000) },
+                placeholder = { Text(if (pending != null) "Add details (optional): portion, oil, what you left…" else "Describe a meal, or ask the coach", style = NoopType.body, color = Palette.textTertiary) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                textStyle = NoopType.body.copy(color = Palette.textPrimary),
+                maxLines = 5,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(enabled = !busy && !preparing, onClick = { launchCamera() }) {
+                    Icon(Icons.Filled.CameraAlt, contentDescription = "Take a photo", tint = Palette.accent)
+                }
+                IconButton(enabled = !busy && !preparing, onClick = {
+                    pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }) { Icon(Icons.Filled.Photo, contentDescription = "Pick a photo", tint = Palette.accent) }
+                Spacer(Modifier.weight(1f))
+                val canSend = !busy && !preparing && (input.isNotBlank() || pending != null)
+                NoopButton(text = "Send", leadingIcon = Icons.AutoMirrored.Filled.Send, enabled = canSend) { send(input) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UserBubble(m: NutritionCoach.UiMsg) {
+    Row(Modifier.fillMaxWidth()) {
+        Spacer(Modifier.weight(1f))
+        Column(
+            modifier = Modifier
+                .widthIn(max = 300.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Palette.accent.copy(alpha = 0.22f))
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalAlignment = Alignment.End,
+        ) {
+            m.image?.let {
+                Image(bitmap = it.asImageBitmap(), contentDescription = "Meal photo", contentScale = ContentScale.Crop,
+                    modifier = Modifier.width(200.dp).height(150.dp).clip(RoundedCornerShape(10.dp)))
+            }
+            if (m.text.isNotBlank()) Text(m.text, style = NoopType.body, color = Palette.textPrimary)
+        }
+    }
+}
+
+@Composable
+private fun AssistantBubble(m: NutritionCoach.UiMsg, onUndo: (NutritionCoach.CoachEvent) -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (m.text.isNotBlank()) {
+            Box(
+                Modifier
+                    .widthIn(max = 330.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Palette.surfaceRaised.copy(alpha = 0.9f))
+                    .padding(12.dp),
+            ) { CoachMarkdown(m.text) }
+        }
+        m.events.forEach { ev -> EventCard(ev, onUndo) }
+    }
+}
+
+@Composable
+private fun EventCard(ev: NutritionCoach.CoachEvent, onUndo: (NutritionCoach.CoachEvent) -> Unit) {
+    val icon = when (ev.kind) {
+        NutritionCoach.EventKind.FOOD_ADDED -> Icons.Filled.Restaurant
+        NutritionCoach.EventKind.FOOD_UPDATED -> Icons.Filled.Edit
+        NutritionCoach.EventKind.FOOD_DELETED, NutritionCoach.EventKind.WATER_DELETED -> Icons.Filled.Delete
+        NutritionCoach.EventKind.WATER_ADDED -> Icons.Filled.WaterDrop
+        NutritionCoach.EventKind.CAFFEINE_ADDED -> Icons.Filled.Coffee
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Palette.statusPositive.copy(alpha = if (ev.undone) 0.04f else 0.10f))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = if (ev.undone) Palette.textTertiary else Palette.statusPositive, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(if (ev.undone) "Undone: ${ev.title}" else ev.title, style = NoopType.subhead, color = if (ev.undone) Palette.textTertiary else Palette.textPrimary)
+            Text(ev.detail, style = NoopType.caption, color = Palette.textTertiary)
+        }
+        if (!ev.undone) TextButton(onClick = { onUndo(ev) }) { Text("Undo", color = Palette.accent) }
+    }
+}

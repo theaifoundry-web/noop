@@ -39,7 +39,8 @@
     <string name="nav_compare">Compare</string>
     <string name="nav_health">Health</string>
     <string name="nav_hydration">Hydration</string>
-    <string name="nav_nutrition" translatable="false">Nutrition</string>
+    <string name="nav_nutrition">Nutrition</string>
+    <string name="action_log_food">Log food or water</string>
     <string name="nav_vital_signs">Vital Signs</string>
     <string name="nav_lab_book">Lab Book</string>
     <string name="nav_rhythm">Rhythm</string>
@@ -153,7 +154,6 @@
     <string name="action_start_workout">Start workout</string>
     <string name="action_log_journal">Log journal</string>
     <string name="action_breathe">Breathe</string>
-    <string name="action_log_food" translatable="false">Log food or water</string>
 
     <!-- Today screen: header of the workouts feed. Renamed from "Last Workouts" ("Last" read as
          "final", #34/#53 follow-up); wording mirrored on iOS in Localizable.xcstrings. -->

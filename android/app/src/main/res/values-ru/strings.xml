@@ -34,6 +34,8 @@
     <string name="nav_compare">Сравнить</string>
     <string name="nav_health">Здоровье</string>
     <string name="nav_hydration">Гидратация</string>
+    <string name="nav_nutrition">Питание</string>
+    <string name="action_log_food">Записать еду или воду</string>
     <string name="nav_vital_signs">Жизненные показатели</string>
     <string name="nav_lab_book">Лабораторный журнал</string>
     <string name="nav_rhythm">Ритм</string>

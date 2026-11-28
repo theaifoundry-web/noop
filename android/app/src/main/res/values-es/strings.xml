@@ -1601,6 +1601,8 @@
     <string name="nav_compare">Comparar</string>
     <string name="nav_health">Salud</string>
     <string name="nav_hydration">Hidratación</string>
+    <string name="nav_nutrition">Nutrición</string>
+    <string name="action_log_food">Registrar comida o agua</string>
     <string name="nav_vital_signs">Signos vitales</string>
     <string name="nav_lab_book">Cuaderno de laboratorio</string>
     <string name="nav_rhythm">Ritmo</string>

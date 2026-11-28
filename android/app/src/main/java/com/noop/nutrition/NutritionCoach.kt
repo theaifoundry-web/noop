@@ -51,8 +51,12 @@ object NutritionCoach {
     private const val FALLBACK_BETA = "server-side-fallback-2026-07-01"
     private val JSON_TYPE = "application/json".toMediaType()
 
-    /** Flips off after one 400 that blames an optional field, so later turns don't pay the retry. */
-    @Volatile private var sendOptionalFields = true
+    /** Models that rejected the optional fields (effort / server-side fallbacks) once, so later turns skip them. */
+    private val modelsWithoutOptional = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** Server-side refusal fallbacks exist for the Opus/Sonnet 5.5 and Fable lines, not for Haiku. */
+    private fun supportsFallbacks(model: String): Boolean =
+        model.startsWith("claude-opus-5") || model.startsWith("claude-sonnet-5-5") || model.startsWith("claude-fable")
 
     private val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -491,16 +495,16 @@ Replies
                 .put("messages", messages)
             if (optional) {
                 b.put("output_config", JSONObject().put("effort", "medium"))
-                b.put("fallbacks", "default")
+                if (supportsFallbacks(model)) b.put("fallbacks", "default")
             }
             return b
         }
-        val optional = sendOptionalFields
-        var (code, text) = post(key, build(optional), withBeta = optional)
+        val optional = model !in modelsWithoutOptional
+        var (code, text) = post(key, build(optional), withBeta = optional && supportsFallbacks(model))
         if (code == 400 && optional) {
             // An older/custom model may reject effort or server-side fallbacks. Retry once without them.
             val retry = post(key, build(false), withBeta = false)
-            if (retry.first in 200..299) sendOptionalFields = false
+            if (retry.first in 200..299) modelsWithoutOptional += model
             code = retry.first; text = retry.second
         }
         if (code !in 200..299) throw ApiException(code, errorMessage(code, text))

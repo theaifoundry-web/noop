@@ -30,6 +30,8 @@
     <string name="nav_compare">对比</string>
     <string name="nav_health">健康档案</string>
     <string name="nav_hydration">水分补充</string>
+    <string name="nav_nutrition">营养</string>
+    <string name="action_log_food">记录饮食或饮水</string>
     <string name="nav_vital_signs">体征</string>
     <string name="nav_lab_book">实验室</string>
     <string name="nav_rhythm">节律</string>

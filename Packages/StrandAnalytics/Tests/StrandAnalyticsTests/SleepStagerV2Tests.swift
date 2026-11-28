@@ -429,4 +429,14 @@ final class SleepStagerV2Tests: XCTestCase {
         XCTAssertEqual(SleepStagerV2.remShare(["awake", "awake"]), 0, accuracy: 1e-9)
         XCTAssertEqual(SleepStagerV2.remShareCap, 0.28, accuracy: 1e-9)
     }
+
+    // HR-confirmed onset (mirrors Kotlin SleepStagerV2Test)
+    func testHrConfirmedOnsetTrimsElevatedOpening() {
+        let awakeOpen: [Double?] = Array(repeating: 72.0, count: 40) + Array(repeating: 55.0, count: 720)
+        let k = SleepStagerV2.hrConfirmedOnsetIndex(awakeOpen)
+        XCTAssertTrue((30...40).contains(k), "trims about 20 min, got \(k)")
+        XCTAssertEqual(SleepStagerV2.hrConfirmedOnsetIndex(Array(repeating: 55.0, count: 760)), 0)
+        XCTAssertEqual(SleepStagerV2.hrConfirmedOnsetIndex(
+            Array(repeating: 72.0, count: 200) + Array(repeating: 55.0, count: 560)), 120)
+    }
 }

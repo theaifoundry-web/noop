@@ -1226,6 +1226,22 @@ public enum AnalyticsEngine {
         /// Neutral consistency when the caller supplies no regularity signal.
         public static let neutralConsistency: Double = 0.5
 
+        /// Duration credit: 0 at or below `durationZeroRatio` of need, linear to full at need. Short sleep
+        /// (under 7 h for adults, AASM/SRS) is a real deficit, not a 75 % night. Mirrors Kotlin.
+        public static let durationZeroRatio: Double = 0.5
+        public static func durationCredit(tstSeconds: Double, needHours: Double) -> Double {
+            let ratio = tstSeconds / (max(needHours, 0.1) * 3600.0)
+            return max(0.0, min(1.0, (ratio - durationZeroRatio) / (1.0 - durationZeroRatio)))
+        }
+
+        /// Efficiency credit anchored to the NSF sleep-quality indicators (Ohayon et al. 2017: <= 74 % not
+        /// good, >= 85 % good): 0 at `efficiencyZero`, half at 85 %, full at `efficiencyFull`. Mirrors Kotlin.
+        public static let efficiencyZero: Double = 0.75
+        public static let efficiencyFull: Double = 0.95
+        public static func efficiencyCredit(_ efficiency: Double) -> Double {
+            max(0.0, min(1.0, (efficiency - efficiencyZero) / (efficiencyFull - efficiencyZero)))
+        }
+
         public static let wDuration: Double = 0.50
         public static let wEfficiency: Double = 0.20
         public static let wRestorative: Double = 0.20
@@ -1283,9 +1299,8 @@ public enum AnalyticsEngine {
                                      deepSeconds: Double? = nil) -> Double {
             func clamp01(_ x: Double) -> Double { max(0.0, min(1.0, x)) }
 
-            let needSeconds = max(needHours, 0.1) * 3600.0
-            let durationScore = clamp01(tstSeconds / needSeconds)
-            let efficiencyScore = clamp01(efficiency)
+            let durationScore = durationCredit(tstSeconds: tstSeconds, needHours: needHours)
+            let efficiencyScore = efficiencyCredit(efficiency)
             // Deep-adequacy factor in [deepFloorFactor, 1]: 1.0 once deep ≥ target share, ramping
             // down to the floor as deep → 0. nil deep (unknown split) ⇒ 1.0 (no adjustment).
             let deepFactor: Double = {

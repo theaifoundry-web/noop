@@ -651,7 +651,9 @@ object SleepStagerV2 {
         for (i in feats.indices) {
             seq[i]["rem"] = seq[i]["rem"]!! - remLatencyGuard(feats[i].minutesSinceOnset - originMin)
         }
-        return capRemShare(seq, viterbi(seq))
+        val capped = capRemShare(seq, viterbi(seq))
+        val lead = hrConfirmedOnsetIndex(feats.map { it.hr })
+        return if (lead == 0) capped else capped.mapIndexed { i, l -> if (i < lead) "awake" else l }
     }
 
     /**
@@ -682,5 +684,39 @@ object SleepStagerV2 {
             if (remShare(l) <= remShareCap) { best = l; hi = mid } else lo = mid
         }
         return best ?: viterbi(shifted(hi))
+    }
+
+    /**
+     * HR-confirmed sleep onset. Heart rate falls as a person falls asleep; lying still in bed while awake
+     * (reading, on the phone) does not lower it. The motion-quiescent clamp above stops a still epoch with a
+     * raised HR from voting awake, so a night that opens with a long still-but-awake stretch was staged as
+     * sleep from the first minute (seen on a WHOOP 4.0: HR held at the pre-bed level for 30-60 min after the
+     * window opened). When the window OPENS clearly elevated ([onsetElevatedRatio] x the night's median HR),
+     * the leading epochs before the first 5-min HR mean that sits [onsetDropRatio] below the opening level are
+     * relabelled awake, capped at [onsetMaxEpochs] (60 min, the NSF "poor" sleep-latency threshold). A night
+     * that opens at sleeping HR is untouched. Returns the count of leading epochs to relabel (0 = no change).
+     * Swift twin: `SleepStagerV2.hrConfirmedOnsetIndex`.
+     */
+    internal const val onsetOpeningEpochs = 20
+    internal const val onsetElevatedRatio = 1.10
+    internal const val onsetDropRatio = 0.95
+    internal const val onsetWindowEpochs = 10
+    internal const val onsetMaxEpochs = 120
+
+    internal fun hrConfirmedOnsetIndex(hr: List<Double?>): Int {
+        val present = hr.filterNotNull().sorted()
+        if (present.size < onsetOpeningEpochs * 2) return 0
+        val median = present[present.size / 2]
+        val opening = hr.take(onsetOpeningEpochs).filterNotNull()
+        if (opening.isEmpty()) return 0
+        val openMean = opening.sum() / opening.size
+        if (openMean < median * onsetElevatedRatio) return 0
+        val threshold = openMean * onsetDropRatio
+        val limit = minOf(onsetMaxEpochs, hr.size)
+        for (i in 0 until limit) {
+            val w = hr.subList(i, minOf(i + onsetWindowEpochs, hr.size)).filterNotNull()
+            if (w.isNotEmpty() && w.sum() / w.size <= threshold) return i
+        }
+        return limit
     }
 }

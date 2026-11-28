@@ -469,4 +469,17 @@ class SleepStagerV2Test {
         org.junit.Assert.assertEquals(0.0, SleepStagerV2.remShare(listOf("awake", "awake")), 1e-9)
         org.junit.Assert.assertEquals(0.28, SleepStagerV2.remShareCap, 1e-9)
     }
+
+    // HR-confirmed onset (mirrors Swift SleepStagerV2Tests)
+    @Test fun hrConfirmedOnsetTrimsElevatedOpening() {
+        // 20 min at 72 bpm (awake, still), then 6 h at 55 bpm: onset lands where the 5-min mean first
+        // drops 5 % below the opening (a few epochs early, as the 5-min window straddles the drop).
+        val awakeOpen = List(40) { 72.0 } + List(720) { 55.0 }
+        val k = SleepStagerV2.hrConfirmedOnsetIndex(awakeOpen)
+        org.junit.Assert.assertTrue("trims about 20 min, got $k", k in 30..40)
+        // Opening already at sleeping HR: untouched.
+        org.junit.Assert.assertEquals(0, SleepStagerV2.hrConfirmedOnsetIndex(List(760) { 55.0 }))
+        // Never drops: capped at 60 min.
+        org.junit.Assert.assertEquals(120, SleepStagerV2.hrConfirmedOnsetIndex(List(200) { 72.0 } + List(560) { 55.0 }))
+    }
 }

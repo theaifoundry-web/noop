@@ -1628,6 +1628,32 @@ object RestScorer {
     const val NEUTRAL_CONSISTENCY: Double = 0.5
 
     /**
+     * Duration credit curve. A night at or below [durationZeroRatio] of need earns nothing; credit then
+     * rises linearly to full at need. The old straight ratio gave a 4 h night half the duration points and
+     * a 6 h night three quarters, which kept every score high: short sleep (under 7 h for adults, AASM/SRS
+     * consensus) is a real deficit, not a 75 % night. Swift twin: `Rest.durationCredit`.
+     */
+    const val durationZeroRatio: Double = 0.5
+
+    fun durationCredit(asleepSeconds: Double, needHours: Double): Double {
+        val ratio = asleepSeconds / (maxOf(needHours, 0.1) * 3600.0)
+        return ((ratio - durationZeroRatio) / (1.0 - durationZeroRatio)).coerceIn(0.0, 1.0)
+    }
+
+    /**
+     * Efficiency credit curve anchored to the National Sleep Foundation sleep-quality indicators (Ohayon
+     * et al. 2017): efficiency <= 74 % does not indicate good sleep, >= 85 % does. Credit is 0 at
+     * [efficiencyZero], half at 85 %, full at [efficiencyFull]. The old straight percentage handed a poor
+     * 75 % night 15 of the 20 points; wrist trackers also read efficiency about 4 points high against
+     * polysomnography (Kanady et al. 2020), so only a near-unbroken night earns full credit. Swift twin.
+     */
+    const val efficiencyZero: Double = 0.75
+    const val efficiencyFull: Double = 0.95
+
+    fun efficiencyCredit(efficiency: Double): Double =
+        ((efficiency - efficiencyZero) / (efficiencyFull - efficiencyZero)).coerceIn(0.0, 1.0)
+
+    /**
      * Rest composite [0,100], or null when there is no asleep time.
      *
      * @param asleepSeconds total sleep time (TST) for the night, seconds.
@@ -1647,14 +1673,13 @@ object RestScorer {
     ): Double? {
         if (asleepSeconds <= 0.0) return null
 
-        val asleepHours = asleepSeconds / 3600.0
         // Parity: Swift Rest.composite and Kotlin's own subScoreLine both floor need at 0.1 h (not 1e-9).
         val needHours = (sleepNeedHours ?: defaultSleepNeedHours).coerceAtLeast(0.1)
 
-        // Duration vs personal need (clamped at 100 — sleeping past need does not over-credit).
-        val durationScore = min(100.0, asleepHours / needHours * 100.0)
-        // Efficiency (0..1 → 0..100), clamped.
-        val efficiencyScore = (efficiency * 100.0).coerceIn(0.0, 100.0)
+        // Duration vs personal need on the credit curve (0 at half of need, full at need, never above).
+        val durationScore = durationCredit(asleepSeconds, needHours) * 100.0
+        // Efficiency on the NSF-anchored credit curve (0 at 75 %, full at 95 %).
+        val efficiencyScore = efficiencyCredit(efficiency) * 100.0
         // Restorative share vs healthy target (clamped at 100), then scaled by a gentle deep-adequacy
         // factor in [deepFloorFactor, 1]: full once deep ≥ target share, ramping to the floor as
         // deep → 0, so a near-zero-deep night loses up to half this term (~10 pts) — honest, not
@@ -1734,9 +1759,8 @@ object RestScorer {
     ): String {
         fun clamp01(x: Double) = maxOf(0.0, minOf(1.0, x))
         fun r2(x: Double) = Math.round(x * 100.0) / 100.0
-        val needSeconds = maxOf(needHours, 0.1) * 3600.0
-        val durationScore = clamp01(tstSeconds / needSeconds)
-        val efficiencyScore = clamp01(efficiency)
+        val durationScore = durationCredit(tstSeconds, needHours)
+        val efficiencyScore = efficiencyCredit(efficiency)
         val deepFactor = if (deepSeconds != null && tstSeconds > 0 && deepShareTarget > 0) {
             val adequacy = clamp01((deepSeconds / tstSeconds) / deepShareTarget)
             deepFloorFactor + (1.0 - deepFloorFactor) * adequacy

@@ -401,7 +401,18 @@ final class AnalyticsEngineTests: XCTestCase {
             tstSeconds: 4 * 3600, inBedSeconds: 5 * 3600, efficiency: 0.8,
             restorativeSeconds: 1 * 3600, needHours: 8.0, consistency: 0.5)
         XCTAssertEqual(withNil, withHalf, accuracy: 1e-9)
-        XCTAssertEqual(withNil, 56.0, accuracy: 1e-9)
+        // 4 h of 8 → duration credit 0; eff 0.8 → 0.25; restorative 0.25/0.50 → 0.5; consistency 0.5.
+        XCTAssertEqual(withNil, 20.0, accuracy: 1e-9)
+    }
+
+    func testRestCreditCurves() {
+        // Mirrors Kotlin ChargeEffortRestScoringTest.rest_creditCurves.
+        XCTAssertEqual(AnalyticsEngine.Rest.efficiencyCredit(0.70), 0.0, accuracy: 1e-9)
+        XCTAssertEqual(AnalyticsEngine.Rest.efficiencyCredit(0.85), 0.5, accuracy: 1e-9)
+        XCTAssertEqual(AnalyticsEngine.Rest.efficiencyCredit(0.97), 1.0, accuracy: 1e-9)
+        XCTAssertEqual(AnalyticsEngine.Rest.durationCredit(tstSeconds: 4 * 3600, needHours: 8), 0.0, accuracy: 1e-9)
+        XCTAssertEqual(AnalyticsEngine.Rest.durationCredit(tstSeconds: 6 * 3600, needHours: 8), 0.5, accuracy: 1e-9)
+        XCTAssertEqual(AnalyticsEngine.Rest.durationCredit(tstSeconds: 9 * 3600, needHours: 8), 1.0, accuracy: 1e-9)
     }
 
     func testAnalyzeDayPopulatesRestAndConfidence() {

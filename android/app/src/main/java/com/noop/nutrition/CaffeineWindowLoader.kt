@@ -65,7 +65,7 @@ object CaffeineWindowLoader {
                 wakeEpochSec = wake,
                 bedEpochSec = bed,
                 intakes = intakes.map { CaffeineWindow.Intake(it.atEpochSec, it.mg) },
-                metabolism = NutritionStore.metabolism(ctx),
+                metabolism = CaffeineWindow.Metabolism.TYPICAL,
                 adjustment = adjustment,
             ),
         )

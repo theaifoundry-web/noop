@@ -83,11 +83,15 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
     var preparing by remember { mutableStateOf(false) }
     var cameraUri by remember { mutableStateOf<Uri?>(null) }
     var photoError by remember { mutableStateOf<String?>(null) }
+    // When a gallery photo was taken (from its EXIF), so the coach logs the meal at that time.
+    var pendingTakenAt by remember { mutableStateOf<Long?>(null) }
 
-    fun loadPhoto(uri: Uri) {
+    fun loadPhoto(uri: Uri, fromGallery: Boolean = false) {
         preparing = true
         photoError = null
+        pendingTakenAt = null
         scope.launch {
+            if (fromGallery) pendingTakenAt = photoTakenAt(context, uri)
             val prepared = NutritionCoach.prepareImage(context, uri)
             preparing = false
             if (prepared == null) photoError = "Couldn't open that photo. Try another one." else pending = prepared
@@ -95,7 +99,7 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
     }
 
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) loadPhoto(uri)
+        if (uri != null) loadPhoto(uri, fromGallery = true)
     }
     val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val uri = cameraUri
@@ -130,8 +134,17 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
         if (text.isBlank() && img == null) return
         input = ""
         pending = null
+        val taken = pendingTakenAt?.takeIf { img != null }
+        pendingTakenAt = null
+        val nowSec = System.currentTimeMillis() / 1000L
+        // Only worth saying when the photo is older than a few minutes (and not from last month).
+        val outText = if (taken != null && nowSec - taken in 15 * 60L..7 * 86400L) {
+            val f = java.time.Instant.ofEpochSecond(taken).atZone(NutritionStore.zone())
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+            "[Photo taken $f] $text".trim()
+        } else text
         NutritionCoachSession.lastFailedText.value = null
-        NutritionCoachSession.scope.launch { NutritionCoach.send(context.applicationContext, viewModel.repo, text, img) }
+        NutritionCoachSession.scope.launch { NutritionCoach.send(context.applicationContext, viewModel.repo, outText, img) }
     }
 
     if (!hasKey) {
@@ -335,3 +348,20 @@ private fun EventCard(ev: NutritionCoach.CoachEvent, onUndo: (NutritionCoach.Coa
         if (!ev.undone) TextButton(onClick = { onUndo(ev) }) { Text("Undo", color = Palette.accent) }
     }
 }
+
+
+/** The photo's capture time from EXIF (local wall-clock time), or null if it has none. */
+private suspend fun photoTakenAt(context: android.content.Context, uri: Uri): Long? =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val exif = android.media.ExifInterface(stream)
+                val raw = exif.getAttribute(android.media.ExifInterface.TAG_DATETIME_ORIGINAL)
+                    ?: exif.getAttribute(android.media.ExifInterface.TAG_DATETIME)
+                    ?: return@use null
+                java.time.LocalDateTime.parse(raw.trim(), java.time.format.DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss"))
+                    .atZone(NutritionStore.zone()).toEpochSecond()
+                    .takeIf { it <= System.currentTimeMillis() / 1000L + 300 }
+            }
+        }.getOrNull()
+    }

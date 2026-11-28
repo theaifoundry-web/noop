@@ -86,7 +86,7 @@ fun BackupSyncScreen() {
     var pendingRestore by remember { mutableStateOf<Pair<String, Uri>?>(null) }
 
     // Runs the actual destructive restore for a chosen backup Uri, off the main thread.
-    fun runRestore(uri: Uri) {
+    fun runRestore(uri: Uri, merge: Boolean = false) {
         busy = true
         scope.launch {
             // Clear in a `finally` so it clears on ANY exit — the twin of the Apple `defer` in
@@ -99,7 +99,9 @@ fun BackupSyncScreen() {
             // the wanted behaviour — the screen stays disabled through the restart rather than briefly
             // accepting taps against a database that has already been swapped underneath it.
             try {
-                val r = withContext(Dispatchers.IO) { DataBackup.importFrom(context, uri) }
+                val r = withContext(Dispatchers.IO) {
+                    if (merge) DataBackup.mergeFrom(context, uri) else DataBackup.importFrom(context, uri)
+                }
                 when (r) {
                     is DataBackup.ImportResult.NeedsRestart -> {
                         // #57: the restore CLOSED and swapped the database file. The long-lived WhoopRepository +
@@ -108,7 +110,11 @@ fun BackupSyncScreen() {
                         // would still ack and trim the strap PAST records we can't store, discarding real history.
                         // Relaunching the process re-opens Room against the restored file. Do it automatically
                         // rather than trust the user to read a toast (which is exactly how #57 happened).
-                        Toast.makeText(context, "Backup restored — restarting NOOP…", Toast.LENGTH_LONG).show()
+                        Toast.makeText(
+                            context,
+                            if (merge) "Backup added to your data — restarting NOOP…" else "Backup restored — restarting NOOP…",
+                            Toast.LENGTH_LONG,
+                        ).show()
                         // NonCancellable: this coroutine runs in the screen's scope, which is cancelled the
                         // instant the user navigates away. The restart is a data-safety guarantee (the DB is
                         // already swapped), so it must complete even if the composition leaves — otherwise the
@@ -485,8 +491,17 @@ fun BackupSyncScreen() {
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingRestore = null }) {
-                    Text(uiString(R.string.l10n_backup_sync_screen_cancel_77dfd213), style = NoopType.body, color = Palette.textSecondary)
+                Row {
+                    // Fork: the non-destructive choice — keep what's on this phone, add what the backup has.
+                    TextButton(onClick = {
+                        pendingRestore = null
+                        runRestore(uri, merge = true)
+                    }) {
+                        Text("Add to my data", style = NoopType.body, color = Palette.accent)
+                    }
+                    TextButton(onClick = { pendingRestore = null }) {
+                        Text(uiString(R.string.l10n_backup_sync_screen_cancel_77dfd213), style = NoopType.body, color = Palette.textSecondary)
+                    }
                 }
             },
         )
@@ -510,7 +525,13 @@ private val KEEP_OPTIONS = listOf(1, 3, 5, 7, 10, 14)
 private val RESTORE_MIME_TYPES = arrayOf(
     "application/octet-stream",
     "application/zip",
+    "application/x-zip-compressed",
     "application/x-sqlite3",
+    "application/vnd.sqlite3",
+    // Fork: a .noopbak saved from WhatsApp, Gmail or a cloud app often arrives with no type or a made-up
+    // one, and the picker then greys it out ("files don't show", #2836/#278). Every file still meets
+    // importFrom/mergeFrom's magic-byte, origin and integrity checks before it can touch anything.
+    "*/*",
 )
 
 /** A short, human label for a SAF tree Uri (the part after the volume colon). */

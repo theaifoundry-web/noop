@@ -131,7 +131,7 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
         input = ""
         pending = null
         NutritionCoachSession.lastFailedText.value = null
-        scope.launch { NutritionCoach.send(context, viewModel.repo, text, img) }
+        NutritionCoachSession.scope.launch { NutritionCoach.send(context.applicationContext, viewModel.repo, text, img) }
     }
 
     if (!hasKey) {
@@ -196,7 +196,7 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
                 "user" -> UserBubble(m)
                 "note" -> Text(m.text, style = NoopType.caption, color = Palette.textTertiary, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp))
                 else -> AssistantBubble(m, onUndo = { ev ->
-                    scope.launch { NutritionCoach.undo(context, viewModel.repo, ev) }
+                    NutritionCoachSession.scope.launch { NutritionCoach.undo(context.applicationContext, viewModel.repo, ev) }
                 })
             }
         }

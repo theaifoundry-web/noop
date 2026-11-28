@@ -9,6 +9,7 @@ import com.noop.data.MetricSeriesRow
 import com.noop.data.SecurePrefs
 import com.noop.data.WhoopRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -153,7 +154,7 @@ object NutritionStore {
     /** Never in the future (a typo'd time can't land food on tomorrow). */
     private fun sanitizeTs(ts: Long?): Long { val now = nowSec(); return (ts ?: now).coerceIn(now - 400L * 86_400L, now) }
 
-    suspend fun addFood(ctx: Context, repo: WhoopRepository, d: FoodDraft): FoodEntry = withContext(Dispatchers.IO) {
+    suspend fun addFood(ctx: Context, repo: WhoopRepository, d: FoodDraft): FoodEntry = withContext(Dispatchers.IO + NonCancellable) {
         val ts = sanitizeTs(d.ts)
         val hour = Instant.ofEpochSecond(ts).atZone(zone()).hour
         val e = FoodEntry(
@@ -170,7 +171,7 @@ object NutritionStore {
     }
 
     /** Replace an entry's fields (moving it to another day if its time changed). Null when the id is gone. */
-    suspend fun updateFood(ctx: Context, repo: WhoopRepository, updated: FoodEntry): FoodEntry? = withContext(Dispatchers.IO) {
+    suspend fun updateFood(ctx: Context, repo: WhoopRepository, updated: FoodEntry): FoodEntry? = withContext(Dispatchers.IO + NonCancellable) {
         val old = db(ctx).food(updated.id) ?: return@withContext null
         val ts = sanitizeTs(updated.ts)
         val e = updated.copy(
@@ -187,7 +188,7 @@ object NutritionStore {
     }
 
     /** Delete and return the removed entry (so the UI can offer Undo via [restoreFood]). */
-    suspend fun deleteFood(ctx: Context, repo: WhoopRepository, id: String): FoodEntry? = withContext(Dispatchers.IO) {
+    suspend fun deleteFood(ctx: Context, repo: WhoopRepository, id: String): FoodEntry? = withContext(Dispatchers.IO + NonCancellable) {
         val old = db(ctx).food(id) ?: return@withContext null
         db(ctx).deleteFood(id)
         mirrorFoodDay(ctx, repo, old.day)
@@ -195,16 +196,16 @@ object NutritionStore {
         old
     }
 
-    suspend fun restoreFood(ctx: Context, repo: WhoopRepository, e: FoodEntry) = withContext(Dispatchers.IO) {
+    suspend fun restoreFood(ctx: Context, repo: WhoopRepository, e: FoodEntry) = withContext(Dispatchers.IO + NonCancellable) {
         db(ctx).upsertFood(e)
         mirrorFoodDay(ctx, repo, e.day)
         changes.value += 1
     }
 
-    suspend fun food(ctx: Context, id: String): FoodEntry? = withContext(Dispatchers.IO) { db(ctx).food(id) }
+    suspend fun food(ctx: Context, id: String): FoodEntry? = withContext(Dispatchers.IO + NonCancellable) { db(ctx).food(id) }
 
     suspend fun foodBetween(ctx: Context, fromDay: String, toDay: String): List<FoodEntry> =
-        withContext(Dispatchers.IO) { db(ctx).foodBetween(fromDay, toDay) }
+        withContext(Dispatchers.IO + NonCancellable) { db(ctx).foodBetween(fromDay, toDay) }
 
     private suspend fun mirrorFoodDay(ctx: Context, repo: WhoopRepository, day: String) {
         val rows = db(ctx).foodBetween(day, day)
@@ -231,7 +232,7 @@ object NutritionStore {
 
     // ---------------------------------------------------------------- water
 
-    suspend fun addWater(ctx: Context, repo: WhoopRepository, ml: Int, ts: Long? = null): WaterEntry? = withContext(Dispatchers.IO) {
+    suspend fun addWater(ctx: Context, repo: WhoopRepository, ml: Int, ts: Long? = null): WaterEntry? = withContext(Dispatchers.IO + NonCancellable) {
         if (ml <= 0) return@withContext null
         val amount = ml.coerceAtMost(MAX_WATER_ML)
         val t = sanitizeTs(ts)
@@ -242,7 +243,7 @@ object NutritionStore {
         e
     }
 
-    suspend fun deleteWater(ctx: Context, repo: WhoopRepository, id: String): WaterEntry? = withContext(Dispatchers.IO) {
+    suspend fun deleteWater(ctx: Context, repo: WhoopRepository, id: String): WaterEntry? = withContext(Dispatchers.IO + NonCancellable) {
         val old = db(ctx).water(id) ?: return@withContext null
         db(ctx).deleteWater(id)
         runCatching { HydrationStore.remove(repo, old.ml, old.ts) }
@@ -250,14 +251,14 @@ object NutritionStore {
         old
     }
 
-    suspend fun restoreWater(ctx: Context, repo: WhoopRepository, e: WaterEntry) = withContext(Dispatchers.IO) {
+    suspend fun restoreWater(ctx: Context, repo: WhoopRepository, e: WaterEntry) = withContext(Dispatchers.IO + NonCancellable) {
         db(ctx).insertWater(e)
         runCatching { HydrationStore.log(repo, e.ml, e.ts) }
         changes.value += 1
     }
 
     suspend fun waterBetween(ctx: Context, fromDay: String, toDay: String): List<WaterEntry> =
-        withContext(Dispatchers.IO) { db(ctx).waterBetween(fromDay, toDay) }
+        withContext(Dispatchers.IO + NonCancellable) { db(ctx).waterBetween(fromDay, toDay) }
 
     // ---------------------------------------------------------------- totals
 
@@ -268,7 +269,7 @@ object NutritionStore {
      * metric-series totals are used instead.
      */
     suspend fun dayTotals(ctx: Context, repo: WhoopRepository, fromDay: String, toDay: String): List<DayTotals> =
-        withContext(Dispatchers.IO) {
+        withContext(Dispatchers.IO + NonCancellable) {
             val days = daysBetween(LocalDate.parse(fromDay), LocalDate.parse(toDay))
             val food = db(ctx).foodBetween(fromDay, toDay).groupBy { it.day }
             val waterRows = runCatching {

@@ -651,6 +651,8 @@ Replies
 
 /** In-memory chat state for the app session. */
 object NutritionCoachSession {
+    /** Lives for the app process, so switching tabs or screens doesn't cancel a reply mid-flight. */
+    val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main)
     val ui = MutableStateFlow<List<NutritionCoach.UiMsg>>(emptyList())
     val busy = MutableStateFlow(false)
     val error = MutableStateFlow<String?>(null)

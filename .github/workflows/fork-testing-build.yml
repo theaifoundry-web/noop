@@ -9,6 +9,9 @@ name: Testing build (fork)
 
 on:
   workflow_dispatch:
+  # Personal build branch: a push builds and publishes the APKs to the testing-latest release.
+  push:
+    branches: [noop-sehaj]
 
 permissions:
   contents: write

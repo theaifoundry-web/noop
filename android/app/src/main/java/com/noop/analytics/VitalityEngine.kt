@@ -37,6 +37,8 @@ object VitalityEngine {
          *  awake resting rate, so a sleeping value is lifted by
          *  [FitnessAgeEngine.sleepingToSeatedRhrOffsetBpm] first; without it everyone read younger. */
         val restingHRIsSleeping: Boolean = false,
+        /** Fork: smart-scale and blood inputs (see [BodyExtras]). All optional; null drops the factor. */
+        val extras: BodyExtras.Values? = null,
     )
 
     data class Contribution(val key: String, val label: String, val lnHazard: Double)
@@ -105,7 +107,10 @@ object VitalityEngine {
             val deficit = (7000 - it.coerceIn(0.0, 11000.0)) / 1000
             out.add(Contribution("steps", "Daily steps", deficit.coerceIn(-4.0, 4.0) * 0.064))
         }
-        inputs.bmi?.takeIf { it > 0 }?.let {
+        // Fork: a measured body-fat % replaces BMI (BMI is only a stand-in for body fat), so the two never double-count.
+        val ex = inputs.extras
+        if (ex != null) out.addAll(BodyExtras.contributions(ex, inputs.chronoAge))
+        if (ex?.bodyFatPct == null) inputs.bmi?.takeIf { it > 0 }?.let {
             // Above 25 kg/m² each +5 carries HR ≈ 1.31 (ln ≈ 0.270), Global BMI Mortality Collaboration,
             // Lancet 2016. One-sided and capped at 40: the low-BMI arm is confounded by illness. Body
             // composition was absent from Body Age entirely, so an overweight wearer never aged on it.

@@ -458,7 +458,7 @@ Replies
 
     // ------------------------------------------------------------------ HTTP
 
-    private class ApiException(val code: Int, message: String) : Exception(message)
+    internal class ApiException(val code: Int, message: String) : Exception(message)
 
     private fun post(key: String, body: JSONObject, withBeta: Boolean): Pair<Int, String> {
         val rb = Request.Builder()
@@ -493,14 +493,15 @@ Replies
         return if (detail != null && code != 401) "$base\n($detail)" else base
     }
 
-    private fun call(key: String, model: String, messages: JSONArray): JSONObject {
+    /** Fork: one Messages API call with any system prompt and tools (used by the report reader too). */
+    internal fun call(key: String, model: String, messages: JSONArray, system: String = SYSTEM_PROMPT, toolList: JSONArray = tools()): JSONObject {
         fun build(optional: Boolean): JSONObject {
             val b = JSONObject()
                 .put("model", model)
                 .put("max_tokens", 16000)
-                .put("system", JSONArray().put(JSONObject().put("type", "text").put("text", SYSTEM_PROMPT)
+                .put("system", JSONArray().put(JSONObject().put("type", "text").put("text", system)
                     .put("cache_control", JSONObject().put("type", "ephemeral"))))
-                .put("tools", tools())
+                .put("tools", toolList)
                 .put("messages", messages)
             if (optional) {
                 b.put("output_config", JSONObject().put("effort", "medium"))

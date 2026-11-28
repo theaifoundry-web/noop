@@ -723,6 +723,11 @@ fun SleepScreen(
                     overline = nightLabel,
                 )
             }
+            // Fork: what made up this night's score, and the heart-rate wind-down before sleep.
+            val breakdownDay = night?.dayKey
+            if (breakdownDay != null && imported.performance[breakdownDay] == null) {
+                item { SleepScoreBreakdownCard(days, breakdownDay) }
+            }
             item { SleepAlarmsEntry(onOpenAlarms) }
             // #sleep-layout: a compact "Arrange" affordance (the same Tune entry Today uses) opens the
             // reorder / show-hide sheet. Pinned just above the arrangeable cards.

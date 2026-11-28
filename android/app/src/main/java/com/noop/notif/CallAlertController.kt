@@ -31,6 +31,8 @@ internal object CallAlertController {
     private var buzzCount = 0
     private var lastBuzzAtMs: Long? = null
     private var appContext: Context? = null
+    /** Fork: the wearer double-tapped the strap to stop this call's buzzing. Cleared when the call ends. */
+    @Volatile private var silenced = false
 
     private val repeatRunnable = object : Runnable {
         override fun run() {
@@ -51,6 +53,7 @@ internal object CallAlertController {
         handler.removeCallbacks(maxRingRunnable)
         handler.postDelayed(maxRingRunnable, MAX_RING_WINDOW_MS)
         if (wasInactive) {
+            silenced = false
             buzzCount = 0
             lastBuzzAtMs = null
             handler.removeCallbacks(repeatRunnable)
@@ -78,8 +81,25 @@ internal object CallAlertController {
      *  stop the graduated pattern it may still be playing: each call buzz is several loops of the ALARM
      *  preset, so without this the wrist kept vibrating for seconds after the phone was picked up.
      *  stopHaptics() is a documented, reversible clear on 4.0 and a logged no-op on 5/MG. */
+    /**
+     * Fork: a double tap on the strap while a call is buzzing stops the buzzing for THAT call only (the call
+     * itself keeps ringing on the phone). The next call buzzes normally. Safe to call from the BLE thread.
+     */
+    fun silenceFromStrap() {
+        handler.post {
+            if (activeTokens.isEmpty() || silenced) return@post
+            silenced = true
+            handler.removeCallbacks(repeatRunnable)
+            (appContext as? NoopApplication)?.ble?.stopHaptics()
+        }
+    }
+
+    /** True while a call is ringing and its buzzing hasn't been silenced (the double tap belongs to it). */
+    fun isBuzzingCall(): Boolean = activeTokens.isNotEmpty()
+
     private fun endCall() {
         val buzzed = buzzCount > 0
+        silenced = false
         resetLoop()
         if (buzzed) {
             (appContext as? NoopApplication)?.ble?.stopHaptics()
@@ -88,6 +108,7 @@ internal object CallAlertController {
 
     private fun maybeBuzz(context: Context) {
         pruneDisabledSources(context)
+        if (silenced) return
         val active = activeTokens.isNotEmpty()
         val now = System.currentTimeMillis()
         if (!policy.shouldBuzz(active, buzzCount, lastBuzzAtMs, now)) return

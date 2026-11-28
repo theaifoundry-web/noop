@@ -783,7 +783,7 @@ object IntelligenceEngine {
         // null under HABITUAL_MIN_DAYS of history → cold-start: every analyzeDay/sleepEditedDaily call
         // below stays on the overnight-band bonus. The same value threads into both seams so analytics and
         // the Sleep tab resolve to the identical block. Mirrors Swift. (#547)
-        val (habitualMidsleepSec, nightlyHours) = computeHabitualSleep(
+        val (habitualMidsleepSec, nightlyHours, timingConsistency) = computeHabitualSleep(
             repo, importedDeviceId, computedId,
             nowLocalMidnight - maxDays * SECONDS_PER_DAY - StreamReadCap.LOOKBACK_SECONDS, nowSeconds,
             finishedBefore = nowLocalMidnight, offsetSec = tzOffsetSeconds,
@@ -795,7 +795,9 @@ object IntelligenceEngine {
         // window for regularity (a recent-behaviour signal); full history for the need's upper-quartile
         // "unrestricted nights" estimate. Both degrade honestly on thin history (consistency → null →
         // neutral term; need → population default), so cold-start is unchanged. Mirrors Swift.
-        val sleepConsistency = VitalityEngine.sleepConsistency(nightlyHours.takeLast(28))
+        // Fork: consistency is now bed/wake TIMING regularity (SleepTiming) when there are 3+ nights of
+        // times; the old duration-only measure is the fallback.
+        val sleepConsistency = timingConsistency ?: VitalityEngine.sleepConsistency(nightlyHours.takeLast(28))
         // Two spelling differences from Swift, neither of which changes a number: Swift's
         // `AnalyticsEngine.Rest` is Kotlin's top-level `RestScorer` object, and Kotlin's
         // `UserProfile.age` is a Double where Swift's `ProfileStore.age` is already floored whole
@@ -1706,6 +1708,15 @@ object IntelligenceEngine {
             if (recoveryTraceSink != null) {
                 for (line in recoveryTraceLines(daily, baselines2)) recoveryTraceSink(line)
             }
+            // Fork: store this night's extra Rest inputs so every screen recomputes the same score.
+            val restIn = RestInputs.Inputs(
+                consistency = sleepConsistency,
+                needHours = sleepNeedHours,
+                windDown = SleepTiming.windDownCredit(res.preSleepHr, daily.restingHr?.toDouble()),
+                preSleepHr = res.preSleepHr,
+            )
+            RestInputs.put(daily.day, restIn)
+            restRows.addAll(RestInputs.rows(computedId, daily.day, restIn))
             RestScorer.restFromDaily(daily)?.let { rest ->
                 restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "sleep_performance", value = rest))
             }
@@ -1932,6 +1943,9 @@ object IntelligenceEngine {
                     } else {
                         source
                     }
+                if (RestInputs.get(w.day) == null) {
+                    RestInputs.put(w.day, RestInputs.Inputs(sleepConsistency, sleepNeedHours, null, null))
+                }
                 RestScorer.restFromDaily(scored)?.let { rest ->
                     restRows.add(MetricSeriesRow(deviceId = computedId, day = w.day, key = "sleep_performance", value = rest))
                 }
@@ -2581,7 +2595,7 @@ object IntelligenceEngine {
         windowEnd: Long,
         finishedBefore: Long,
         offsetSec: Long,
-    ): Pair<Long?, List<Double>> {
+    ): Triple<Long?, List<Double>, Double?> {
         val imported = repo.sleepSessionsForDevice(importedId, windowStart, windowEnd, 4000)
         val computed = repo.sleepSessionsForDevice(computedId, windowStart, windowEnd, 4000)
         // #899: collapse overlapping timebase-shifted duplicates BEFORE the learner sees the history.
@@ -2599,6 +2613,7 @@ object IntelligenceEngine {
         // TST). Efficiency is 0..1 (post the v26 unit-heal); a rare null main night falls back to a
         // typical 0.9. Byte-identical to the Swift twin, same operation order.
         val longestByDay = HashMap<String, Pair<Long, Double>>()   // dayKey -> (span, tstHours)
+        val timesByDay = HashMap<String, Pair<Long, Long>>()        // fork: dayKey -> (onset, wake) of that block
         val blocks = merged.mapNotNull { s ->
             val start = s.effectiveStartTs
             val end = s.endTs
@@ -2611,6 +2626,7 @@ object IntelligenceEngine {
                 if (span > (longestByDay[dayKey]?.first ?: 0L)) {
                     val eff = s.efficiency?.takeIf { it > 0.0 && it <= 1.0 } ?: 0.9
                     longestByDay[dayKey] = span to (span.toDouble() / 3600.0 * eff)
+                    timesByDay[dayKey] = start to end
                 }
                 SleepStageTotals.HistoryBlock(start, end, dayKey)
             }
@@ -2618,7 +2634,13 @@ object IntelligenceEngine {
         val midsleep = SleepStageTotals.habitualMidsleepSec(blocks, offsetSec)
         // Chronological (day-key string sort == date order) so a recent-window suffix is well-defined.
         val nightlyHours = longestByDay.keys.sorted().mapNotNull { longestByDay[it]?.second }
-        return midsleep to nightlyHours
+        // Fork: bed and wake clock times of the main block, last 28 nights, for timing regularity.
+        // Only blocks of 3 h or more count as a main night.
+        fun localMin(ts: Long): Int = ((((ts + offsetSec) % 86_400L) + 86_400L) % 86_400L / 60L).toInt()
+        val recent = timesByDay.keys.sorted().takeLast(28).mapNotNull { timesByDay[it] }
+            .filter { (a, b) -> b - a >= 3 * 3_600L }
+        val timing = SleepTiming.timingConsistency(recent.map { localMin(it.first) }, recent.map { localMin(it.second) })
+        return Triple(midsleep, nightlyHours, timing)
     }
 
     /**

@@ -4633,9 +4633,32 @@ class WhoopBleClient(
      */
     fun buzz(loops: Int = 2) {
         val n = loops.coerceIn(0, 255)
-        send(CommandNumber.RUN_HAPTICS_PATTERN, byteArrayOf(2, n.toByte(), 0, 0, 0))
-        log("Buzz: patternId=2 loops=$n")
+        if (n == 0) return
+        if (connectedFamily == DeviceFamily.WHOOP5) {
+            // 5/MG: maverickHapticBody already turns `loops` into "repeats after the first".
+            send(CommandNumber.RUN_HAPTICS_PATTERN, byteArrayOf(2, n.toByte(), 0, 0, 0))
+            log("Buzz: loops=$n (5/MG)")
+            return
+        }
+        // Fork: WHOOP 4.0 plays the pattern once plus the repeat byte, so `loops` buzzes = loops-1 repeats
+        // (a "Single" alert used to buzz twice). Style and strength are the user's band-level settings.
+        val style = HapticTuning.style(context)
+        val repeats = HapticTuning.repeatsFor(n)
+        send(CommandNumber.RUN_HAPTICS_PATTERN, byteArrayOf(style.toByte(), repeats.toByte(), 0, 0, 0))
+        val cut = if (n == 1) HapticTuning.strength(context).cutAfterMs else null
+        if (cut != null) {
+            handler.removeCallbacks(gentleCutRunnable)
+            handler.postDelayed(gentleCutRunnable, cut)
+        }
+        log("Buzz: patternId=$style buzzes=$n repeats=$repeats${cut?.let { " cut@${it}ms" } ?: ""}")
     }
+
+    /** Ends a single buzz early for the Gentle/Medium strength (see [HapticTuning]). */
+    private val gentleCutRunnable = Runnable { send(CommandNumber.STOP_HAPTICS, byteArrayOf(0)) }
+
+    /** Fork: double taps on the strap, one emission per tap (lastEvent alone can't tell two taps apart). */
+    private val _doubleTaps = kotlinx.coroutines.flow.MutableSharedFlow<Long>(extraBufferCapacity = 8)
+    val doubleTaps: kotlinx.coroutines.flow.SharedFlow<Long> = _doubleTaps
 
     /**
      * One-shot user buzz (#921): the on-device-confirmed "vibrate the strap now" sequence, the twin
@@ -9178,6 +9201,9 @@ class WhoopBleClient(
                             _state.update { it.copy(lastEvent = ev) }
                             when {
                                 ev.startsWith("DOUBLE_TAP") -> {
+                                    _doubleTaps.tryEmit(nowSec)
+                                    // Fork: a double tap while a call is buzzing silences that call's buzzing.
+                                    com.noop.notif.CallAlertController.silenceFromStrap()
                                     // Surfaced via lastEvent only — the decode is unchanged. AppViewModel's
                                     // LiveState collector (dispatchDoubleTap) debounces on the event identity
                                     // and runs the user's chosen DoubleTapAction (parity since 4.2.8).

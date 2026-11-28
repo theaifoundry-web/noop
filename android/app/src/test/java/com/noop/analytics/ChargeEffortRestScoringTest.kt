@@ -224,10 +224,12 @@ class ChargeEffortRestScoringTest {
 
     @Test
     fun rest_weightConstants() {
-        assertEquals(0.50, RestScorer.wDuration, 0.0)
-        assertEquals(0.20, RestScorer.wEfficiency, 0.0)
+        // Fork weights: duration 0.40, efficiency 0.15, restorative 0.20, consistency 0.15, wind-down 0.10.
+        assertEquals(0.40, RestScorer.wDuration, 0.0)
+        assertEquals(0.15, RestScorer.wEfficiency, 0.0)
         assertEquals(0.20, RestScorer.wRestorative, 0.0)
-        assertEquals(0.10, RestScorer.wConsistency, 0.0)
+        assertEquals(0.15, RestScorer.wConsistency, 0.0)
+        assertEquals(0.10, RestScorer.wWindDown, 0.0)
         assertEquals(8.0, RestScorer.defaultSleepNeedHours, 0.0)
         assertEquals(0.50, RestScorer.restorativeTargetShare, 0.0)
     }
@@ -248,8 +250,9 @@ class ChargeEffortRestScoringTest {
             deepSeconds = 1.5 * 3600.0,
             remSeconds = 2.0 * 3600.0,
         )!!
-        val expected = 100.0 * 0.50 + 85.0 * 0.20 + 87.5 * 0.20 + 50.0 * 0.10
-        assertEquals(expected, score, EPS)
+        // No wind-down → its 0.10 drops and the rest renormalise over 0.90.
+        val expected = (100.0 * 0.40 + 85.0 * 0.15 + 87.5 * 0.20 + 50.0 * 0.15) / 0.90
+        assertEquals(expected, score, 0.01)
     }
 
     @Test
@@ -261,8 +264,8 @@ class ChargeEffortRestScoringTest {
             remSeconds = 2.0 * 3600.0,
             consistency = 0.80,
         )!!
-        val expected = (100.0 * 0.50 + 85.0 * 0.20 + 87.5 * 0.20 + 80.0 * 0.10) / 1.0
-        assertEquals(expected, score, EPS)
+        val expected = (100.0 * 0.40 + 85.0 * 0.15 + 87.5 * 0.20 + 80.0 * 0.15) / 0.90
+        assertEquals(expected, score, 0.01)
     }
 
     @Test
@@ -276,8 +279,16 @@ class ChargeEffortRestScoringTest {
             deepSeconds = 1.0 * 3600.0,
             remSeconds = 1.0 * 3600.0,
         )!!
-        val expected = 0.0 * 0.50 + 100.0 * 0.20 + 100.0 * 0.20 + 50.0 * 0.10
-        assertEquals(expected, score, EPS)
+        val expected = (0.0 * 0.40 + 100.0 * 0.15 + 100.0 * 0.20 + 50.0 * 0.15) / 0.90
+        assertEquals(expected, score, 0.01)
+    }
+
+    @Test
+    fun rest_windDownTermIncluded() {
+        val full = RestScorer.rest(8 * 3600.0, 0.92, 1.5 * 3600.0, 2.0 * 3600.0, consistency = 0.8, windDown = 1.0)!!
+        val none = RestScorer.rest(8 * 3600.0, 0.92, 1.5 * 3600.0, 2.0 * 3600.0, consistency = 0.8, windDown = 0.0)!!
+        assertEquals(10.0, full - none, 0.01)
+        assertEquals(100.0 * 0.40 + 85.0 * 0.15 + 87.5 * 0.20 + 80.0 * 0.15 + 100.0 * 0.10, full, 0.01)
     }
 
     @Test
@@ -307,8 +318,8 @@ class ChargeEffortRestScoringTest {
         val restShare = (2.0 + 2.5) / 10.0 // 0.45 → /0.5 → 90
         // No consistency → neutral 50 at full weight (Swift parity). Weights sum to 1.0.
         // eff 0.90 → credit (0.90-0.75)/0.20 = 75.
-        val expected = 100.0 * 0.50 + 75.0 * 0.20 + (restShare / 0.50 * 100.0) * 0.20 + 50.0 * 0.10
-        assertEquals(expected, score, EPS)
+        val expected = (100.0 * 0.40 + 75.0 * 0.15 + (restShare / 0.50 * 100.0) * 0.20 + 50.0 * 0.15) / 0.90
+        assertEquals(expected, score, 0.01)
     }
 
     // ── ScoreConfidence tiers ──────────────────────────────────────────────────

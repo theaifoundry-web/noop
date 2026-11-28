@@ -367,6 +367,52 @@ fun NotificationsSettingsScreen(vm: AppViewModel) {
             onTest = { vm.buzz(loops = callsPattern.loops) },
         )
 
+        // Fork: band-level buzz feel (WHOOP 4.0). See com.noop.ble.HapticTuning for how it works.
+        AlertSection(
+            icon = Icons.Filled.GraphicEq,
+            title = "Buzz feel",
+            blurb = "How strong a single buzz feels on your WHOOP 4.0. This is changed on the band, not the phone. Double-tap the band while a call is buzzing to stop that call's buzzing.",
+        ) {
+            var strength by remember { mutableStateOf(com.noop.ble.HapticTuning.strength(context)) }
+            var style by remember { mutableStateOf(com.noop.ble.HapticTuning.style(context)) }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Strength", style = NoopType.subhead, color = Palette.textPrimary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.noop.ble.HapticTuning.Strength.entries.forEach { st ->
+                        PillButton(
+                            label = st.label + if (st == strength) " ✓" else "",
+                            icon = Icons.Filled.GraphicEq,
+                            enabled = true,
+                            onClick = {
+                                strength = st
+                                com.noop.ble.HapticTuning.setStrength(context, st)
+                                vm.buzz(loops = 1)
+                            },
+                        )
+                    }
+                }
+                Text("Gentle and Medium stop the buzz before it ramps up to full power. Alerts set to buzz 2 or more times always play at full strength.",
+                    style = NoopType.caption, color = Palette.textTertiary)
+                Text("Style", style = NoopType.subhead, color = Palette.textPrimary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.noop.ble.HapticTuning.STYLES.forEach { id ->
+                        PillButton(
+                            label = "$id" + if (id == style) " ✓" else "",
+                            icon = Icons.Filled.GraphicEq,
+                            enabled = true,
+                            onClick = {
+                                style = id
+                                com.noop.ble.HapticTuning.setStyle(context, id)
+                                vm.buzz(loops = 1)
+                            },
+                        )
+                    }
+                }
+                Text("The band stores a few buzz patterns; 2 is the one NOOP has always used. Tap one to feel it. If a style does nothing, your band doesn't have it, so pick another.",
+                    style = NoopType.caption, color = Palette.textTertiary)
+            }
+        }
+
         // #1115 follow-up: buzz the strap when the phone's native Clock fires a timer or alarm
         // (CATEGORY_ALARM, any clock app). Android-only — iOS can't observe another app's notifications.
         AlertSection(

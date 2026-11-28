@@ -741,8 +741,14 @@ fun TodayScreen(
     // The day's Effort/strain (0..100) drives the goal's effort bump. Prefer the live in-progress Effort
     // for today (floored at the stored value, mirroring the Effort gauge) so the goal reflects a hard day
     // as it accrues; null leaves the bump at 0. Computed below where liveTodayStrain is in scope.
-    val hydrationGoalMl = remember(displayMetric, profileStore) {
-        if (!hydrationEnabled) 0 else HydrationGoal.dailyGoalMl(profileStore.sex, displayMetric?.strain)
+    // Fork: when a water target is set on the Nutrition screen, the Today card uses that same target so
+    // the two never disagree; otherwise it keeps the built-in sex + effort goal.
+    val nutritionChanges by com.noop.nutrition.NutritionStore.changes.collectAsStateWithLifecycle()
+    val hydrationGoalMl = remember(displayMetric, profileStore, nutritionChanges) {
+        val nutritionTarget = com.noop.nutrition.NutritionStore.target(context, com.noop.nutrition.NutrientMetric.WATER)
+        if (!hydrationEnabled) 0
+        else if (nutritionTarget > 0) nutritionTarget.toInt()
+        else HydrationGoal.dailyGoalMl(profileStore.sex, displayMetric?.strain)
     }
 
     // "How your scores work" guide, opened from the per-score ⓘ affordances and the one-time

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BugReport
@@ -167,6 +168,8 @@ internal enum class Destination(
     // Group: Health
     Health("health", R.string.nav_health, Icons.Filled.MonitorHeart),
     Hydration("hydration", R.string.nav_hydration, Icons.Filled.WaterDrop),
+    // Fork feature: food (photo coach), water and caffeine window in one screen.
+    Nutrition("nutrition", R.string.nav_nutrition, Icons.Filled.Restaurant),
     VitalSigns("vital_signs", R.string.nav_vital_signs, Icons.Filled.HealthAndSafety),
     VitalSignsDetail("vital_detail/{key}", R.string.nav_vital_signs, Icons.Filled.HealthAndSafety),
     LabBook("lab_book", R.string.nav_lab_book, Icons.Filled.HealthAndSafety),
@@ -242,7 +245,7 @@ internal val drawerGroups: List<DrawerGroup> = listOf(
         Destination.Insights, Destination.Explore, Destination.Compare,
     ), defaultExpanded = true),
     DrawerGroup("Body", R.string.more_group_body, listOf(
-        Destination.Live, Destination.Workouts, Destination.Health, Destination.VitalSigns,
+        Destination.Nutrition, Destination.Live, Destination.Workouts, Destination.Health, Destination.VitalSigns,
         Destination.LabBook, Destination.Stress, Destination.Breathe, Destination.Intervals,
         Destination.Rhythm,
     ), defaultExpanded = true),
@@ -641,7 +644,7 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                         onOpenSettings = { nav.navigateTopLevel(Destination.Settings.route) },
                         // The opt-in Hydration card (only shown when Hydration tracking is on) pushes its
                         // detail. A normal push so the back-stack returns to Today.
-                        onOpenHydration = { nav.navigate(Destination.Hydration.route) },
+                        onOpenHydration = { nav.navigate(Destination.Nutrition.route) },
                         // #706/#684: the dashboard cards draw a tappable chevron; wire each to its detail,
                         // matching iOS. Stress + the vitals are pushes; Sleep is a top-level tab switch.
                         onOpenStress = { nav.navigate(Destination.Stress.route) },
@@ -696,7 +699,10 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                 composable(Destination.Breathe.route) { BreatheScreen(viewModel) }
                 composable(Destination.Coach.route) {
                     // A normal push, so Back returns to the conversation (#2243).
-                    CoachScreen(onOpenSettings = { nav.navigate(Destination.CoachSettings.route) })
+                    CoachScreen(
+                        onOpenSettings = { nav.navigate(Destination.CoachSettings.route) },
+                        onOpenNutrition = { nav.navigate(Destination.Nutrition.route) },
+                    )
                 }
                 composable(Destination.CoachSettings.route) {
                     // The SAME CoachViewModel the conversation is using, not a fresh one.
@@ -737,6 +743,7 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                     )
                 }
                 composable(Destination.Hydration.route) { HydrationScreen(viewModel) }
+                composable(Destination.Nutrition.route) { NutritionScreen(viewModel) }
                 composable(Destination.VitalSigns.route) {
                     VitalSignsScreen(
                         vm = viewModel,
@@ -1278,6 +1285,7 @@ private val quickActions: List<QuickAction> = listOf(
     QuickAction(R.string.action_start_workout, Icons.Filled.FitnessCenter, Destination.Workouts.route),
     QuickAction(R.string.action_log_journal, Icons.Filled.Edit, Destination.Insights.route),
     QuickAction(R.string.action_breathe, Icons.Filled.Air, Destination.Breathe.route),
+    QuickAction(R.string.action_log_food, Icons.Filled.Restaurant, Destination.Nutrition.route),
 )
 
 // MARK: - Navigation motion (README §Motion)

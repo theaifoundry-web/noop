@@ -25,6 +25,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
@@ -76,7 +78,7 @@ import com.noop.ai.CustomAiAuthHeader
  * Palette / StatePill / SegmentedPillControl), dark Material3.
  */
 @Composable
-fun CoachScreen(vm: CoachViewModel = viewModel(), onOpenSettings: () -> Unit = {}) {
+fun CoachScreen(vm: CoachViewModel = viewModel(), onOpenSettings: () -> Unit = {}, onOpenNutrition: () -> Unit = {}) {
     val context = LocalContext.current
     val keyVersion by vm.keyVersion.collectAsStateWithLifecycle()
     val provider by vm.provider.collectAsStateWithLifecycle()
@@ -106,6 +108,9 @@ fun CoachScreen(vm: CoachViewModel = viewModel(), onOpenSettings: () -> Unit = {
         // down (Today / Trends / Sleep / metric-detail parity - same two prefs, same two behaviours).
         fullBleedBackground = screenBackdropFullBleed(showDayCycleBackground, skyBehindCards),
     ) {
+        // Fork feature: the photo food + water coach lives on the Nutrition screen; this is its door.
+        NutritionCoachEntry(onOpenNutrition)
+        Spacer(Modifier.height(12.dp))
         if (!configured) {
             CoachSetup(vm = vm)
         } else {
@@ -1142,3 +1147,18 @@ internal fun coachFieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedContainerColor = Palette.surfaceInset,
     disabledContainerColor = Palette.surfaceInset,
 )
+
+/** A compact card that opens the Nutrition screen's food coach (photo logging, water, caffeine window). */
+@Composable
+private fun NutritionCoachEntry(onOpen: () -> Unit) {
+    NoopCard(padding = 14.dp, modifier = Modifier.clickable(onClick = onOpen)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(androidx.compose.material.icons.Icons.Filled.Restaurant, contentDescription = null, tint = Palette.accent, modifier = Modifier.size(22.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Food & water coach", style = NoopType.headline, color = Palette.textPrimary)
+                Text("Snap your meal to log calories and macros, track water and your caffeine window.", style = NoopType.caption, color = Palette.textSecondary)
+            }
+            Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Palette.textTertiary)
+        }
+    }
+}

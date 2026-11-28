@@ -67,7 +67,7 @@ internal fun BodyAgeBreakdownCard(contributions: List<VitalityEngine.Contributio
                 Text("Add a blood test with ${miss.joinToString(", ") { MarkerCatalog.definition(it)?.displayName ?: it }} " +
                     "in the Lab Book to include your blood age.", style = NoopType.caption, color = Palette.textTertiary)
             }
-            Text("A wellness estimate from published risk studies, not a medical age.", style = NoopType.caption, color = Palette.textTertiary)
+            Text("This breakdown is live. The Body Age number itself refreshes after the next sync. A wellness estimate from published risk studies, not a medical age.", style = NoopType.caption, color = Palette.textTertiary)
         }
     }
 }

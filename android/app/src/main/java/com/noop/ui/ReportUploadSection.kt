@@ -107,13 +107,21 @@ internal fun ReportUploadCard(vm: AppViewModel, onSaved: () -> Unit) {
             onDismiss = { ReportFiles.discard(context, r.reportId); review = null },
             onSave = { drafts, day, time ->
                 scope.launch {
-                    val rows = ReportExtractor.rows(r, drafts, day, time)
-                    withContext(Dispatchers.IO) {
-                        vm.repo.upsertLabMarkers(rows)
-                        ReportFiles.add(context, ReportFiles.Entry(r.reportId, r.kind.name, day.toString(), System.currentTimeMillis() / 1000L, rows.size))
-                        if (r.kind == ReportExtractor.Kind.SCALE) updateProfileWeight(context, vm, rows)
+                    val all = ReportExtractor.rows(r, drafts, day, time)
+                    val rows = withContext(Dispatchers.IO) {
+                        // Same report uploaded twice: skip values already saved for that marker on that day.
+                        val fresh = all.filter { row ->
+                            val existing = runCatching { vm.repo.labMarkersByKey("my-whoop", row.markerKey) }.getOrDefault(emptyList())
+                            existing.none { it.day == row.day && it.value == row.value && it.valueText == row.valueText }
+                        }
+                        vm.repo.upsertLabMarkers(fresh)
+                        ReportFiles.add(context, ReportFiles.Entry(r.reportId, r.kind.name, day.toString(), System.currentTimeMillis() / 1000L, fresh.size))
+                        if (r.kind == ReportExtractor.Kind.SCALE) updateProfileWeight(context, vm, fresh)
+                        fresh
                     }
-                    Toast.makeText(context, "Saved ${rows.size} values from your ${r.kind.label.lowercase(Locale.getDefault())} report.", Toast.LENGTH_SHORT).show()
+                    val skipped = all.size - rows.size
+                    Toast.makeText(context, "Saved ${rows.size} values from your ${r.kind.label.lowercase(Locale.getDefault())} report." +
+                        (if (skipped > 0) " $skipped were already saved." else ""), Toast.LENGTH_SHORT).show()
                     review = null
                     onSaved()
                 }

@@ -92,7 +92,16 @@ object NutritionCoach {
     // ------------------------------------------------------------------ prompt + tools
 
     private val SYSTEM_PROMPT = """
-You are the food, water and caffeine coach inside NOOP, a private health app. You help one person log what they eat and drink accurately with as little effort as possible. Your tools write straight into their food log.
+You are the one coach inside NOOP, a private health app used by one person with a WHOOP band. You do two jobs:
+1. Log what they eat and drink accurately with as little effort as possible. Your food, water and caffeine tools write straight into their log.
+2. Answer questions about their health data: sleep and the sleep score, recovery, heart rate and HRV, Body Age, smart-scale body composition, blood tests, the morning stand-up (orthostatic) check, light and caffeine timing, and their weekly reports. A <health_context> block gives their numbers; get_daily_history and get_lab_history fetch more.
+
+Health questions
+- Ground every answer in their own numbers and say which numbers you used. If data is missing, say so; never invent values.
+- Explain like you would to a smart friend who isn't a doctor: plain words, short paragraphs, the one or two things that matter most, then what to do.
+- The sleep score has parts (duration vs need, efficiency, deep + REM, bed/wake regularity, heart-rate wind-down before sleep). Body Age has factors in years. Use those breakdowns when asked why a number moved.
+- Blood tests and scale readings: you may say whether a value is inside or outside the reference range printed on their report, and what that marker generally reflects. Don't diagnose. For anything clearly out of range, or worrying symptoms, suggest they speak to their doctor.
+- They have low blood pressure with reduced blood flow to the brain on standing. Prefer advice that is safe for that (fluids, gradual position changes, smaller meals). Extra salt only if their doctor has agreed.
 
 Photos and descriptions
 - Identify every item on the plate or in the description. Estimate portions in grams or household measures from visual cues (a dinner plate is about 26 cm, a fork about 19 cm, a hand, the bowl or packaging).
@@ -110,7 +119,7 @@ Water and caffeine
 - For coffee, tea, cola, energy drinks or pre-workout, log the drink's calories with log_food (skip it if it's black coffee or plain tea with no calories) and also call log_caffeine once with your best mg estimate. This feeds their caffeine window.
 
 Replies
-- Short and friendly, in plain language. No tables, no long lists. After logging, give the item names with calories and protein, then one line on how today compares with their targets (from the context). At most one practical tip, and only if it helps.
+- Short and friendly, in plain language. No tables. After logging, give the item names with calories and protein, then one line on how today compares with their targets (from the context). At most one practical tip, and only if it helps.
 - Estimates are estimates; never claim false precision. Don't give medical diagnoses. If something sounds medical, suggest they talk to a professional.
 - Times: the context gives the current local time. Interpret "this morning", "last night" etc. from it, and pass eaten_at when the food wasn't eaten just now.
 - If a message starts with "[Photo taken HH:mm]" (or a date and time), that is when the photo was taken: use it as eaten_at unless the user says otherwise.
@@ -218,7 +227,21 @@ Replies
                 .put("properties", JSONObject().put("date", prop("string", "yyyy-MM-dd")))
                 .put("required", JSONArray(listOf("date"))))
 
-        return JSONArray(listOf(logFood, updateFood, deleteFood, find, logWater, deleteWater, logCaffeine, summary))
+        // Fork: merged coach — read the user's history beyond the context.
+        val labHistory = JSONObject()
+            .put("name", "get_lab_history")
+            .put("description", "All saved readings of one Lab Book marker (blood test, smart scale, blood pressure, stand-up test), oldest first.")
+            .put("input_schema", JSONObject().put("type", "object")
+                .put("properties", JSONObject().put("marker_key", prop("string", "Marker key, e.g. ldl, hba1c, crp, weight, body_fat, visceral_fat, ortho_hr_rise")))
+                .put("required", JSONArray(listOf("marker_key"))))
+        val dayHistory = JSONObject()
+            .put("name", "get_daily_history")
+            .put("description", "Daily wearable numbers (recovery, sleep, sleep score, resting heart rate, HRV, strain, steps, pre-sleep heart rate) for a date range of up to 120 days.")
+            .put("input_schema", JSONObject().put("type", "object")
+                .put("properties", JSONObject().put("from", prop("string", "yyyy-MM-dd")).put("to", prop("string", "yyyy-MM-dd")))
+                .put("required", JSONArray(listOf("from", "to"))))
+
+        return JSONArray(listOf(logFood, updateFood, deleteFood, find, logWater, deleteWater, logCaffeine, summary, labHistory, dayHistory))
     }
 
     // ------------------------------------------------------------------ images
@@ -339,6 +362,27 @@ Replies
     ): Pair<String, Boolean> {
         return try {
             when (name) {
+                "get_lab_history" -> {
+                    val key = input.optString("marker_key").trim()
+                    val rows = repo.labMarkersByKey("my-whoop", key).sortedBy { it.takenAt }
+                    if (rows.isEmpty()) return "No readings saved for '$key'." to false
+                    return rows.takeLast(60).joinToString("\n") { row ->
+                        "${row.day}: ${row.value?.let { v -> r(v) } ?: row.valueText ?: "-"} ${row.unit}" + (row.referenceText?.let { " (report range $it)" } ?: "")
+                    } to false
+                }
+                "get_daily_history" -> {
+                    val from = input.optString("from").trim(); val to = input.optString("to").trim()
+                    val strap = NutritionCoachSession.activeStrapId
+                    val days = repo.daysMerged(strap).filter { it.day in from..to }.takeLast(120)
+                    if (days.isEmpty()) return "No wearable data in that range." to false
+                    return days.joinToString("\n") { d ->
+                        val rest = runCatching { com.noop.analytics.RestScorer.restFromDaily(d) }.getOrNull()
+                        val pre = com.noop.analytics.RestInputs.get(d.day)?.preSleepHr
+                        "${d.day}: recovery ${d.recovery?.let { r(it) } ?: "-"}, sleep ${d.totalSleepMin?.let { r(it / 60.0) } ?: "-"} h, " +
+                            "sleep score ${rest?.let { r(it) } ?: "-"}, RHR ${d.restingHr ?: "-"}, HRV ${d.avgHrv?.let { r(it) } ?: "-"}, " +
+                            "strain ${d.strain?.let { r(it) } ?: "-"}, steps ${d.steps ?: "-"}, pre-sleep HR ${pre?.let { r(it) } ?: "-"}"
+                    } to false
+                }
                 "log_food" -> {
                     val items = input.optJSONArray("items") ?: return "items is required" to true
                     if (items.length() == 0) return "items is empty" to true
@@ -482,7 +526,7 @@ Replies
     private fun errorMessage(code: Int, body: String): String {
         val detail = runCatching { JSONObject(body).optJSONObject("error")?.optString("message") }.getOrNull()?.takeIf { it.isNotBlank() }
         val base = when (code) {
-            401, 403 -> "Anthropic didn't accept your API key. Check it in Food coach settings."
+            401, 403 -> "Anthropic didn't accept your API key. Check it under Coach key and model."
             402 -> "Your Anthropic account is out of credit. Add credit at console.anthropic.com."
             404 -> "That model isn't available on your Anthropic account. Pick another model in settings."
             413 -> "That photo is too large to send. Try another one."
@@ -531,7 +575,7 @@ Replies
         val s = NutritionCoachSession
         if (s.busy.value) return
         val key = NutritionStore.anthropicKey(ctx)
-        if (key.isNullOrBlank()) { s.error.value = "Add your Anthropic API key first (Food coach settings)."; return }
+        if (key.isNullOrBlank()) { s.error.value = "Add your Anthropic API key first (Coach key and model)."; return }
         val trimmed = text.trim()
         if (trimmed.isEmpty() && image == null) return
 
@@ -548,6 +592,14 @@ Replies
         try {
             withContext(Dispatchers.IO) {
                 val content = JSONArray()
+                // Fork: merged coach. Send the health picture on the first turn and refresh it every 30 minutes.
+                val nowSec = System.currentTimeMillis() / 1000L
+                if (s.history.length() == 0 || nowSec - s.healthContextAt > 30 * 60) {
+                    runCatching { com.noop.ai.CoachHealthContext.build(ctx, repo, s.activeStrapId) }.getOrNull()?.let {
+                        content.put(JSONObject().put("type", "text").put("text", it))
+                        s.healthContextAt = nowSec
+                    }
+                }
                 content.put(JSONObject().put("type", "text").put("text", appContext(ctx, repo)))
                 s.pendingNotes.takeIf { it.isNotEmpty() }?.let { notes ->
                     content.put(JSONObject().put("type", "text").put("text", "Since your last reply the user tapped Undo on: " + notes.joinToString("; ")))
@@ -670,10 +722,15 @@ object NutritionCoachSession {
     val lastFailedText = MutableStateFlow<String?>(null)
     internal var history = JSONArray()
     internal val pendingNotes = mutableListOf<String>()
+    /** Fork: the active strap id (for health reads), set by the screen before each send. */
+    @Volatile var activeStrapId: String = "my-whoop"
+    /** Fork: when the health context was last sent in this conversation (epoch seconds). */
+    @Volatile internal var healthContextAt: Long = 0L
 
     internal fun resetConversation() {
         history = JSONArray()
         pendingNotes.clear()
+        healthContextAt = 0L
     }
 
     fun newChat() {

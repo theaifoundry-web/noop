@@ -239,6 +239,20 @@ class AiCoach(
         }
     }
 
+    /** Fork: the same grounded context the old Coach sent (days, workouts, stress, patterns, labs), for the merged coach. */
+    suspend fun fullContextForMergedCoach(ctx: Context): String = withContext(Dispatchers.IO) {
+        val days = runCatching { repo.daysMerged(activeStrapId()) }.getOrDefault(emptyList())
+        val stress = runCatching { stressLineToday() }.getOrNull()
+        val signals = runCatching { buildSignalsContext() }.getOrNull()
+        val workouts = runCatching { recentWorkoutsBlock(ctx) }.getOrNull()
+        buildString {
+            append(buildContext(days))
+            if (!workouts.isNullOrBlank()) append("\n\n").append(workouts)
+            if (!stress.isNullOrBlank()) append("\n\n").append(stress)
+            if (!signals.isNullOrBlank()) append("\n\n").append(signals)
+        }
+    }
+
     /**
      * Today's derived stress line for the consent-gated coach context. Reads R-R for the local day
      * via [WhoopRepository.rrIntervalsUnion] (the SAME path StressScreen uses) and summarises it with the

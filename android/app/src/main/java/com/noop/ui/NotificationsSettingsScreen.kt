@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -411,6 +412,24 @@ fun NotificationsSettingsScreen(vm: AppViewModel) {
                 Text("The band stores a few buzz patterns; 2 is the one NOOP has always used. Tap one to feel it. If a style does nothing, your band doesn't have it, so pick another.",
                     style = NoopType.caption, color = Palette.textTertiary)
             }
+        }
+
+        // Fork: water + salt reminders on the band (com.noop.nutrition.HydrationNudge).
+        AlertSection(
+            icon = Icons.Filled.WaterDrop,
+            title = "Water reminders",
+            blurb = "One buzz when you fall behind your water pace (your target spread across your waking hours, set on the Nutrition screen). At most every 90 minutes, 6 a day, never in the last hour before bed, only while you're wearing the band. If nothing is logged soon after waking, it suggests a big glass first, which lifts blood pressure for about an hour.",
+        ) {
+            var hydro by remember { mutableStateOf(com.noop.nutrition.HydrationNudgeRunner.enabled(context)) }
+            var salt by remember { mutableStateOf(com.noop.nutrition.HydrationNudgeRunner.salt(context)) }
+            FormToggleRow(label = "Buzz when behind on water", help = "Also shows a phone notification.", checked = hydro) {
+                hydro = it; com.noop.nutrition.HydrationNudgeRunner.setEnabled(context, it)
+            }
+            FormToggleRow(label = "Add a salt reminder", help = "Only if your doctor advised extra salt for low blood pressure.", checked = salt, enabled = hydro) {
+                salt = it; com.noop.nutrition.HydrationNudgeRunner.setSalt(context, it)
+            }
+            Text("Extra salt helps some people with low blood pressure but is harmful with high blood pressure, heart or kidney problems. Check with your doctor first.",
+                style = NoopType.caption, color = Palette.textTertiary)
         }
 
         // #1115 follow-up: buzz the strap when the phone's native Clock fires a timer or alarm

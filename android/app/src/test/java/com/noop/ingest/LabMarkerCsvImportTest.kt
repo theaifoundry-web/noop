@@ -100,15 +100,15 @@ class LabMarkerCsvImportTest {
     @Test fun unknownMarkerImportsAsCustom() {
         val csv = """
             date,marker,value,unit
-            2026-05-01,Magnesium,0.84,mmol/L
+            2026-05-01,Zinc,14.2,µmol/L
         """.trimIndent()
         val result = LabMarkerCsvImport.parse(csv)
         assertEquals(1, result.importedReadings)
         val row = result.rows[0]
-        assertEquals("custom_magnesium", row.markerKey)    // MarkerUnits.slug parity
+        assertEquals("custom_zinc", row.markerKey)    // MarkerUnits.slug parity
         assertEquals(LabMarkerCategory.OTHER, row.category)
         assertTrue(row.isCustomMarker)
-        assertEquals(listOf("custom_magnesium"), result.customMarkerKeys)
+        assertEquals(listOf("custom_zinc"), result.customMarkerKeys)
     }
 
     @Test fun customMarkerKeyCanonicalizesNfcAndNfdBeforeSlugging() {

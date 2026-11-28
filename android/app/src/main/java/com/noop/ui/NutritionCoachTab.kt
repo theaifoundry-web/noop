@@ -120,7 +120,7 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
     }
 
     // "Snap a meal" on the Today tab lands here and opens the camera once.
-    var handledCameraRequest by rememberSaveable { mutableStateOf(0) }
+    var handledCameraRequest by remember { mutableStateOf(0) }
     LaunchedEffect(openCameraRequest, hasKey) {
         if (openCameraRequest > handledCameraRequest && hasKey) {
             handledCameraRequest = openCameraRequest
@@ -144,6 +144,7 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
             "[Photo taken $f] $text".trim()
         } else text
         NutritionCoachSession.lastFailedText.value = null
+        NutritionCoachSession.activeStrapId = viewModel.activeStrapId
         NutritionCoachSession.scope.launch { NutritionCoach.send(context.applicationContext, viewModel.repo, outText, img) }
     }
 
@@ -155,13 +156,13 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
                     Text("Connect your Anthropic key", style = NoopType.headline, color = Palette.textPrimary)
                 }
                 Text(
-                    "The food coach uses Claude with your own Anthropic API key. Take a photo of your plate and it estimates " +
-                        "calories, protein, carbs and fat, asks about portions when it isn't sure, and logs it for you. " +
-                        "Your key is stored encrypted on this phone.",
+                    "Your coach uses Claude with your own Anthropic API key. It logs meals from a photo, and answers questions about " +
+                        "your sleep, recovery, heart rate, body composition, blood tests and weekly reports from your own data. " +
+                        "Your key is stored encrypted on this phone. If you used the old Coach with an Anthropic key, it's picked up automatically.",
                     style = NoopType.subhead, color = Palette.textSecondary,
                 )
                 NoopButton(text = "Add API key", fullWidth = true, onClick = onOpenSettings)
-                Text("You can still log food by hand on the Today tab.", style = NoopType.caption, color = Palette.textTertiary)
+                Text("You can still log food by hand on the Nutrition screen.", style = NoopType.caption, color = Palette.textTertiary)
             }
         }
         return
@@ -173,18 +174,20 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = Palette.accent, modifier = Modifier.size(18.dp))
-                    Text("Food coach", style = NoopType.headline, color = Palette.textPrimary)
+                    Text("Your coach", style = NoopType.headline, color = Palette.textPrimary)
                 }
                 Text(
-                    "Send a photo of your meal, or describe it. You can also say things like:",
+                    "Send a photo of a meal, or ask anything about your health data. For example:",
                     style = NoopType.subhead, color = Palette.textSecondary,
                 )
                 listOf(
                     "2 rotis, dal and a bowl of rice for lunch",
                     "I drank a 500 ml bottle of water",
-                    "Change my breakfast oats to a small bowl",
-                    "Delete the biscuits I logged yesterday",
-                    "How am I doing on protein today?",
+                    "Why was my sleep score low last night?",
+                    "What's pushing my Body Age up?",
+                    "Explain my latest blood test",
+                    "How is my stand-up heart rate trending?",
+                    "What should I change this week?",
                 ).forEach { s ->
                     Text(
                         "“$s”",
@@ -197,7 +200,7 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
         Spacer(Modifier.height(12.dp))
     } else {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Everything the coach logs appears on the Today tab.", style = NoopType.caption, color = Palette.textTertiary, modifier = Modifier.weight(1f))
+            Text("Food and water the coach logs appear on the Nutrition screen.", style = NoopType.caption, color = Palette.textTertiary, modifier = Modifier.weight(1f))
             TextButton(enabled = !busy, onClick = { NutritionCoachSession.newChat() }) { Text("New chat", color = Palette.accent) }
         }
         Spacer(Modifier.height(6.dp))
@@ -216,7 +219,7 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
         if (busy) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(start = 6.dp)) {
                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Palette.accent)
-                Text("Thinking about your food…", style = NoopType.subhead, color = Palette.textSecondary)
+                Text("Thinking…", style = NoopType.subhead, color = Palette.textSecondary)
             }
         }
         if (error != null) {
@@ -264,7 +267,7 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it.take(2000) },
-                placeholder = { Text(if (pending != null) "Add details (optional): portion, oil, what you left…" else "Describe a meal, or ask the coach", style = NoopType.body, color = Palette.textTertiary) },
+                placeholder = { Text(if (pending != null) "Add details (optional): portion, oil, what you left…" else "Describe a meal, or ask about your sleep, body or tests", style = NoopType.body, color = Palette.textTertiary) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 textStyle = NoopType.body.copy(color = Palette.textPrimary),
                 maxLines = 5,

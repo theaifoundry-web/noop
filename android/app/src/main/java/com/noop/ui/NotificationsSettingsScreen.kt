@@ -164,6 +164,13 @@ internal object NotifPrefs {
      *  (iOS can't observe another app's notifications). Default OFF. */
     const val ALARM_TIMER = "notif.alarmTimer"
 
+    /** Wrist alerts for EVERY notification the phone gets: once the master switch is on, the catch-all
+     *  covers every app, catalog or not, without a per-app opt-in. The user can still turn it off. */
+    const val ALL_OTHER_DEFAULT = true
+    /** Calls buzz by default once the master switch is on (native calls still need the phone
+     *  permission, which the Calls card asks for; VoIP rides notification access). */
+    const val CALLS_DEFAULT = true
+
     private fun prefs(ctx: Context) =
         ctx.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -194,10 +201,11 @@ internal object NotifPrefs {
         prefs(ctx).edit().putString("app.$id.pattern", pattern.name).apply()
 
     /** Buzz loop-count for [pkg] (for the notification listener; no NotifApp needed). Defaults to
-     *  Double if no per-app pattern was chosen. */
+     *  Single if no per-app pattern was chosen: on a WHOOP 4.0 every loop is one ramp of the alarm preset,
+     *  so one loop is the gentlest, shortest buzz the strap offers for an ordinary notification. */
     fun appLoops(ctx: Context, pkg: String): Int {
         val name = prefs(ctx).getString("app.$pkg.pattern", null)
-        return BuzzPattern.entries.firstOrNull { it.name == name }?.loops ?: BuzzPattern.Double.loops
+        return BuzzPattern.entries.firstOrNull { it.name == name }?.loops ?: BuzzPattern.Single.loops
     }
 
     fun callPattern(ctx: Context): BuzzPattern {
@@ -231,13 +239,13 @@ fun NotificationsSettingsScreen(vm: AppViewModel) {
     // Header settings, seeded from prefs once and written through on change.
     var masterEnabled by remember { mutableStateOf(NotifPrefs.getBool(context, NotifPrefs.MASTER, false)) }
     var onlyWhenWorn by remember { mutableStateOf(NotifPrefs.getBool(context, NotifPrefs.WORN, true)) }
-    var allOtherApps by remember { mutableStateOf(NotifPrefs.getBool(context, NotifPrefs.ALL_OTHER, false)) }
+    var allOtherApps by remember { mutableStateOf(NotifPrefs.getBool(context, NotifPrefs.ALL_OTHER, NotifPrefs.ALL_OTHER_DEFAULT)) }
     var quietHoursEnabled by remember { mutableStateOf(NotifPrefs.getBool(context, NotifPrefs.QUIET, false)) }
     var quietStartMinutes by remember { mutableStateOf(NotifPrefs.getInt(context, NotifPrefs.QUIET_START, 22 * 60)) }
     var quietEndMinutes by remember { mutableStateOf(NotifPrefs.getInt(context, NotifPrefs.QUIET_END, 7 * 60)) }
-    var callsEnabled by remember { mutableStateOf(NotifPrefs.getBool(context, NotifPrefs.CALLS_MASTER, false)) }
+    var callsEnabled by remember { mutableStateOf(NotifPrefs.getBool(context, NotifPrefs.CALLS_MASTER, NotifPrefs.CALLS_DEFAULT)) }
     var phoneCallsEnabled by remember { mutableStateOf(NotifPrefs.getBool(context, NotifPrefs.CALLS_PHONE, false)) }
-    var voipCallsEnabled by remember { mutableStateOf(NotifPrefs.getBool(context, NotifPrefs.CALLS_VOIP, false)) }
+    var voipCallsEnabled by remember { mutableStateOf(NotifPrefs.getBool(context, NotifPrefs.CALLS_VOIP, NotifPrefs.CALLS_DEFAULT)) }
     var alarmTimerEnabled by remember { mutableStateOf(NotifPrefs.getBool(context, NotifPrefs.ALARM_TIMER, false)) }
     var callsPattern by remember { mutableStateOf(NotifPrefs.callPattern(context)) }
     // Scheduled report notifications (#517) — opt-in, default OFF. SharedPreferences isn't reactive, so
@@ -426,9 +434,9 @@ fun NotificationsSettingsScreen(vm: AppViewModel) {
             RowDivider()
             FormToggleRow(
                 label = uiString(R.string.l10n_notifications_settings_screen_all_other_apps_51a8af2c),
-                help = "Also buzz for apps that aren't in the lists above (e.g. BeReal). Android " +
-                    "doesn't let NOOP see every installed app, so this is how you cover the rest. " +
-                    "Can be chatty; quiet hours and \"only when worn\" still apply.",
+                help = "On by default: a gentle single buzz for every notification your phone gets, " +
+                    "including apps that aren't in the lists above. Turn off to buzz only for the apps " +
+                    "you pick. Quiet hours and \"only when worn\" still apply.",
                 checked = allOtherApps,
                 onChange = {
                     allOtherApps = it

@@ -32,6 +32,8 @@
     <string name="nav_compare">Comparar</string>
     <string name="nav_health">Saúde</string>
     <string name="nav_hydration">Hidratação</string>
+    <string name="nav_nutrition">Nutrição</string>
+    <string name="action_log_food">Registar comida ou água</string>
     <string name="nav_vital_signs">Sinais vitais</string>
     <string name="nav_lab_book">Caderno de laboratório</string>
     <string name="nav_rhythm">Ritmo</string>

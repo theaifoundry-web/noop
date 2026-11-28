@@ -1620,6 +1620,7 @@
     <string name="nav_health">Santé</string>
     <string name="nav_hydration">Hydratation</string>
     <string name="nav_nutrition">Nutrition</string>
+    <string name="nav_weekly_reports">Weekly reports</string>
     <string name="action_log_food">Noter repas ou eau</string>
     <string name="nav_vital_signs">Signes vitaux</string>
     <string name="nav_lab_book">Carnet de laboratoire</string>

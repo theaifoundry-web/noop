@@ -50,6 +50,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -78,45 +79,58 @@ import com.noop.ai.CustomAiAuthHeader
  * Palette / StatePill / SegmentedPillControl), dark Material3.
  */
 @Composable
-fun CoachScreen(vm: CoachViewModel = viewModel(), onOpenSettings: () -> Unit = {}, onOpenNutrition: () -> Unit = {}) {
+fun CoachScreen(
+    vm: CoachViewModel = viewModel(),
+    onOpenSettings: () -> Unit = {},
+    onOpenNutrition: () -> Unit = {},
+    appVm: AppViewModel? = null,
+) {
     val context = LocalContext.current
-    val keyVersion by vm.keyVersion.collectAsStateWithLifecycle()
-    val provider by vm.provider.collectAsStateWithLifecycle()
-    val customConnected by vm.customConnected.collectAsStateWithLifecycle()
-    // Re-evaluate the gate whenever the stored key, provider, or custom-connect state changes.
-    val configured = remember(keyVersion, provider, customConnected) { vm.isConfigured(context) }
-    // #1862: a question handed over by the Today launcher sheet. Consumed once — `consume()` clears it —
-    // so a recomposition cannot resend it, and only when the coach can actually send, so an unconfigured
-    // handoff degrades to showing setup rather than a failed request. Swift twin: CoachView's task.
-    LaunchedEffect(configured) {
-        val handed = CoachHandoff.consume()
-        if (handed != null && configured) vm.send(context, handed)
-    }
     // Same day-cycle gate as the liquid Today: the time-of-day sky settles behind the top content when the
     // user hasn't opted out; otherwise the scaffold paints the plain dark canvas.
     val showDayCycleBackground = remember { NoopPrefs.showDayCycleBackground(context) }
     val skyBehindCards = remember { NoopPrefs.skyBehindCards(context) }
+    var showKeySettings by remember { mutableStateOf(false) }
+    // Opening from "Snap a meal" asks the coach to open the camera once (consumed so it never repeats).
+    val cameraRequests = remember { if (CoachCamera.consume()) 1 else 0 }
 
     ScreenScaffold(
         title = uiString(R.string.l10n_coach_screen_coach_b32c9ad3),
-        subtitle = "Ask about your recovery, strain, sleep and HRV, grounded in your own numbers.",
-        // LIQUID SKY BACKDROP (the pilot pattern — LiquidScreenSky.kt): the liquid sky sits behind the
-        // header and the cards float over the flat canvas below. Reuses the shared LiquidScreenSky() slot
-        // verbatim; when the day-cycle background is off, the scaffold paints the plain surface instead.
+        subtitle = "One coach for food, water, sleep, recovery, body, blood tests and your weekly reports, grounded in your own numbers.",
         topBackground = screenBackdropSlot(showDayCycleBackground, skyBehindCards),
-        // Sky-behind-cards fills the viewport so the transparent cards reveal the sky the whole way
-        // down (Today / Trends / Sleep / metric-detail parity - same two prefs, same two behaviours).
         fullBleedBackground = screenBackdropFullBleed(showDayCycleBackground, skyBehindCards),
     ) {
-        // Fork feature: the photo food + water coach lives on the Nutrition screen; this is its door.
-        NutritionCoachEntry(onOpenNutrition)
+        if (appVm == null) {
+            // Fallback (previews / tests): the original chat.
+            val keyVersion by vm.keyVersion.collectAsStateWithLifecycle()
+            val provider by vm.provider.collectAsStateWithLifecycle()
+            val customConnected by vm.customConnected.collectAsStateWithLifecycle()
+            val configured = remember(keyVersion, provider, customConnected) { vm.isConfigured(context) }
+            if (!configured) CoachSetup(vm = vm) else CoachChat(vm = vm, onOpenSettings = onOpenSettings)
+            return@ScreenScaffold
+        }
+        // Fork: the single merged coach (Claude with your Anthropic key). A question handed over by the Today
+        // launcher sheet is sent once, here.
+        val changes by com.noop.nutrition.NutritionStore.changes.collectAsStateWithLifecycle()
+        val hasKey = remember(changes) { com.noop.nutrition.NutritionStore.anthropicKey(context) != null }
+        LaunchedEffect(hasKey) {
+            val handed = CoachHandoff.consume()
+            if (handed != null && hasKey) {
+                com.noop.nutrition.NutritionCoachSession.activeStrapId = appVm.activeStrapId
+                com.noop.nutrition.NutritionCoachSession.scope.launch {
+                    com.noop.nutrition.NutritionCoach.send(context.applicationContext, appVm.repo, handed, null)
+                }
+            }
+        }
+        NutritionCoachTab(viewModel = appVm, openCameraRequest = cameraRequests, onOpenSettings = { showKeySettings = true })
         Spacer(Modifier.height(12.dp))
-        if (!configured) {
-            CoachSetup(vm = vm)
-        } else {
-            CoachChat(vm = vm, onOpenSettings = onOpenSettings)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { showKeySettings = true }) { Text("Coach key and model", color = Palette.accent) }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onOpenSettings) { Text("Morning brief", color = Palette.textSecondary) }
         }
     }
+    if (showKeySettings) NutritionSettingsDialog(onDismiss = { showKeySettings = false })
 }
 
 // MARK: - Setup (no key saved)

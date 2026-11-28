@@ -33,6 +33,7 @@
     <string name="nav_health">Saúde</string>
     <string name="nav_hydration">Hidratação</string>
     <string name="nav_nutrition">Nutrição</string>
+    <string name="nav_weekly_reports">Weekly reports</string>
     <string name="action_log_food">Registar comida ou água</string>
     <string name="nav_vital_signs">Sinais vitais</string>
     <string name="nav_lab_book">Caderno de laboratório</string>

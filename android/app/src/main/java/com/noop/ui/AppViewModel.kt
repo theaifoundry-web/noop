@@ -937,6 +937,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val today = java.time.LocalDate.now()
                 com.noop.analytics.RestInputs.preload(repo, activeStrapId, today.minusDays(400).toString(), today.toString())
             }
+            // Fork: write any finished week's report that's missing (after the inputs above are loaded).
+            runCatching { com.noop.analytics.WeeklyReportStore.generateMissing(getApplication(), repo, activeStrapId) }
         }
         viewModelScope.launch {
             var lastBonded = false

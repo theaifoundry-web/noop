@@ -70,7 +70,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /** Tabs of the Nutrition screen. */
-internal enum class NutritionTab(val label: String) { TODAY("Today"), COACH("Coach"), TRENDS("Trends"), FASTING("Fasting"), CAFFEINE("Caffeine") }
+internal enum class NutritionTab(val label: String) { TODAY("Today"), TRENDS("Trends"), FASTING("Fasting"), CAFFEINE("Caffeine"), LIGHT("Light") }
 
 /**
  * Nutrition, water and caffeine — one screen with four tabs:
@@ -80,13 +80,11 @@ internal enum class NutritionTab(val label: String) { TODAY("Today"), COACH("Coa
  *  - Caffeine: the caffeine window built from sleep + wake times.
  */
 @Composable
-fun NutritionScreen(viewModel: AppViewModel, initialTab: String? = null) {
+fun NutritionScreen(viewModel: AppViewModel, initialTab: String? = null, onOpenCoach: (camera: Boolean) -> Unit = {}) {
     val context = LocalContext.current
     var tabName by rememberSaveable { mutableStateOf(initialTab ?: NutritionTab.TODAY.name) }
     val tab = NutritionTab.entries.firstOrNull { it.name == tabName } ?: NutritionTab.TODAY
     var showSettings by remember { mutableStateOf(false) }
-    // Ask the coach tab to open the camera straight away (from the "Snap a meal" button on Today).
-    var openCameraRequest by remember { mutableIntStateOf(0) }
 
     // The Today hydration card elsewhere in the app reads the same water totals; switch it on once so
     // water logged here also shows on the Today dashboard.
@@ -125,14 +123,15 @@ fun NutritionScreen(viewModel: AppViewModel, initialTab: String? = null) {
         when (tab) {
             NutritionTab.TODAY -> NutritionTodayTab(
                 viewModel = viewModel,
-                onSnapMeal = { tabName = NutritionTab.COACH.name; openCameraRequest++ },
-                onOpenCoach = { tabName = NutritionTab.COACH.name },
+                // Fork: one coach for everything now lives on the Coach tab.
+                onSnapMeal = { onOpenCoach(true) },
+                onOpenCoach = { onOpenCoach(false) },
                 onOpenSettings = { showSettings = true },
             )
-            NutritionTab.COACH -> NutritionCoachTab(viewModel = viewModel, openCameraRequest = openCameraRequest, onOpenSettings = { showSettings = true })
             NutritionTab.TRENDS -> NutritionTrendsTab(viewModel = viewModel)
             NutritionTab.FASTING -> FastingTab()
             NutritionTab.CAFFEINE -> CaffeineWindowTab(viewModel = viewModel, onOpenSettings = { showSettings = true })
+            NutritionTab.LIGHT -> LightWindowTab(viewModel)
         }
         Spacer(Modifier.height(24.dp))
     }
@@ -676,12 +675,12 @@ internal fun NutritionSettingsDialog(onDismiss: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.verticalScroll(rememberScrollState()),
             ) {
-                Overline("Food coach (Anthropic)")
+                Overline("Coach (Anthropic)")
                 Text(
                     when {
                         hasOwn && !keyCleared -> "Your Anthropic API key is saved (encrypted on this phone). Paste a new one to replace it."
                         inheritedKey -> "Using the Anthropic key from AI Coach. You can paste a different one here."
-                        else -> "Paste your Anthropic API key (starts with sk-ant-). Get one at console.anthropic.com. It's stored encrypted on this phone. Photos and your food log are sent to Anthropic only when you use the coach."
+                        else -> "Paste your Anthropic API key (starts with sk-ant-). Get one at console.anthropic.com. It's stored encrypted on this phone. Photos, your food log and the health numbers the coach needs are sent to Anthropic only when you use the coach."
                     },
                     style = NoopType.caption, color = Palette.textSecondary,
                 )

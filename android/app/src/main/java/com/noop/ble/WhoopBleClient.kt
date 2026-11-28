@@ -4752,6 +4752,22 @@ class WhoopBleClient(
      * quiet hours / worn / active-hours-by-bout-end-time), and either re-nudges a continuing bout on the
      * user's cadence or alerts a distinct new bout separated by movement.
      */
+    /** Fork: water (and optional salt) reminder on the band, checked on the same sync event as inactivity. */
+    private fun maybeBuzzHydration() {
+        if (!com.noop.nutrition.HydrationNudgeRunner.enabled(context)) return
+        ioScope.launch {
+            try {
+                val quiet = com.noop.ui.NotifPrefs.inQuietHours(context)
+                val msg = com.noop.nutrition.HydrationNudgeRunner.check(context, repository, _state.value.worn, quiet) ?: return@launch
+                handler.post { buzz(1) }
+                com.noop.nutrition.HydrationNudgeRunner.notify(context, msg)
+                log("Hydration: nudged.")
+            } catch (t: Throwable) {
+                log("Hydration: check failed (${t.message})")
+            }
+        }
+    }
+
     private fun maybeBuzzInactivity() {
         if (!InactivityPrefs.enabled(context)) return
         ioScope.launch {
@@ -11438,6 +11454,7 @@ class WhoopBleClient(
         // Existing inactivity/stress/nap hooks retain their stricter HISTORY_COMPLETE semantics.
         if (reason == "HISTORY_COMPLETE") {
             maybeBuzzInactivity()
+            maybeBuzzHydration()
             // L3 stress check-in (v5): same read-only hook — fire the StressOnsetDetector over the live
             // R-R buffer. Self-gates on the BiofeedbackPrefs master/auto toggles (inert when off).
             maybeNudgeStress()

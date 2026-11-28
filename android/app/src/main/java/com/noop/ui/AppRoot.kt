@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Bedtime
@@ -170,6 +171,8 @@ internal enum class Destination(
     Hydration("hydration", R.string.nav_hydration, Icons.Filled.WaterDrop),
     // Fork feature: food (photo coach), water and caffeine window in one screen.
     Nutrition("nutrition", R.string.nav_nutrition, Icons.Filled.Restaurant),
+    // Fork: weekly reports, one per finished week.
+    WeeklyReports("weekly_reports", R.string.nav_weekly_reports, Icons.Filled.Assessment),
     VitalSigns("vital_signs", R.string.nav_vital_signs, Icons.Filled.HealthAndSafety),
     VitalSignsDetail("vital_detail/{key}", R.string.nav_vital_signs, Icons.Filled.HealthAndSafety),
     LabBook("lab_book", R.string.nav_lab_book, Icons.Filled.HealthAndSafety),
@@ -241,7 +244,7 @@ internal val drawerGroups: List<DrawerGroup> = listOf(
         // promoted to a top-level tab — no longer listed under More." Leaving it would have put the
         // same destination in two places at once, which is the duplication the note above says this
         // list exists to avoid. (#2218)
-        Destination.InsightsHub, Destination.Intelligence,
+        Destination.WeeklyReports, Destination.InsightsHub, Destination.Intelligence,
         Destination.Insights, Destination.Explore, Destination.Compare,
     ), defaultExpanded = true),
     DrawerGroup("Body", R.string.more_group_body, listOf(
@@ -702,6 +705,7 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                     CoachScreen(
                         onOpenSettings = { nav.navigate(Destination.CoachSettings.route) },
                         onOpenNutrition = { nav.navigate(Destination.Nutrition.route) },
+                        appVm = viewModel,
                     )
                 }
                 composable(Destination.CoachSettings.route) {
@@ -743,7 +747,15 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                     )
                 }
                 composable(Destination.Hydration.route) { HydrationScreen(viewModel) }
-                composable(Destination.Nutrition.route) { NutritionScreen(viewModel) }
+                composable(Destination.WeeklyReports.route) {
+                    WeeklyReportsScreen(viewModel, onOpenCoach = { nav.navigateTopLevel(Destination.Coach.route) })
+                }
+                composable(Destination.Nutrition.route) {
+                    NutritionScreen(viewModel, onOpenCoach = { camera ->
+                        if (camera) CoachCamera.pending = true
+                        nav.navigateTopLevel(Destination.Coach.route)
+                    })
+                }
                 composable(Destination.VitalSigns.route) {
                     VitalSignsScreen(
                         vm = viewModel,

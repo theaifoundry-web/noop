@@ -42,3 +42,9 @@ object CoachHandoff {
         return p
     }
 }
+
+/** Fork: "Snap a meal" elsewhere asks the one coach to open the camera when it next shows. */
+object CoachCamera {
+    @Volatile var pending: Boolean = false
+    fun consume(): Boolean { val p = pending; pending = false; return p }
+}

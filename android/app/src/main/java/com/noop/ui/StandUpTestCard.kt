@@ -56,8 +56,10 @@ import kotlin.math.roundToInt
 
 /** Fork: loads the saved stand-up checks, oldest first, paired with their peak and lying rows. */
 internal suspend fun loadStandUpPoints(vm: AppViewModel): List<StandUpTrend.Point> {
-    fun rows(key: String) = runCatching { vm.repo.labMarkersByKey("my-whoop", key) }.getOrDefault(emptyList())
-        .mapNotNull { r -> r.value?.let { r.takenAt to it } }
+    suspend fun rows(key: String): List<Pair<Long, Double>> {
+        val all = try { vm.repo.labMarkersByKey("my-whoop", key) } catch (e: Exception) { emptyList() }
+        return all.mapNotNull { r -> r.value?.let { r.takenAt to it } }
+    }
     return StandUpTrend.pair(rows("ortho_hr_rise"), rows("ortho_hr_peak_rise"), rows("ortho_hr_lying"))
 }
 

@@ -1,6 +1,7 @@
 package com.noop.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,12 +11,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccessibilityNew
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -31,6 +35,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -38,6 +43,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.noop.analytics.LabMarkerCategory
 import com.noop.analytics.StandUpTest
+import com.noop.analytics.StandUpTrend
 import com.noop.data.LabMarkerRow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -48,55 +54,65 @@ import java.util.Locale
 import java.util.UUID
 import kotlin.math.roundToInt
 
+/** Fork: loads the saved stand-up checks, oldest first, paired with their peak and lying rows. */
+internal suspend fun loadStandUpPoints(vm: AppViewModel): List<StandUpTrend.Point> {
+    fun rows(key: String) = runCatching { vm.repo.labMarkersByKey("my-whoop", key) }.getOrDefault(emptyList())
+        .mapNotNull { r -> r.value?.let { r.takenAt to it } }
+    return StandUpTrend.pair(rows("ortho_hr_rise"), rows("ortho_hr_peak_rise"), rows("ortho_hr_lying"))
+}
+
+/** The colour of a "stays up by" rise, from the same bands [StandUpTest.summary] explains. */
+internal fun standUpColor(rise: Double, age: Int): Color = when (StandUpTest.hrBand(rise, age)) {
+    StandUpTest.HrBand.USUAL -> Palette.statusPositive
+    StandUpTest.HrBand.HIGH_NORMAL -> Palette.statusWarning
+    StandUpTest.HrBand.ABOVE_THRESHOLD -> Palette.statusCritical
+}
+
+internal fun standUpBandLabel(rise: Double, age: Int): String = when (StandUpTest.hrBand(rise, age)) {
+    StandUpTest.HrBand.USUAL -> "Usual range"
+    StandUpTest.HrBand.HIGH_NORMAL -> "Higher side of normal"
+    StandUpTest.HrBand.ABOVE_THRESHOLD -> "At or above the 30 bpm mark"
+}
+
 /**
- * Fork: morning stand-up check (orthostatic heart-rate test) on the Health screen: last result, trend,
- * and a button that runs the guided test with live heart rate from the band.
+ * Fork: morning stand-up check (orthostatic heart-rate test) on Today: the last result and its recent
+ * shape, a button that runs the guided test, and a tap anywhere else that opens the full trend screen.
  */
 @Composable
-internal fun StandUpTestCard(vm: AppViewModel, age: Int) {
-    var history by remember { mutableStateOf<List<LabMarkerRow>>(emptyList()) }
-    var peaks by remember { mutableStateOf<List<LabMarkerRow>>(emptyList()) }
+internal fun StandUpTodayCard(vm: AppViewModel, age: Int, onOpen: () -> Unit) {
+    var points by remember { mutableStateOf<List<StandUpTrend.Point>>(emptyList()) }
     var reload by remember { mutableIntStateOf(0) }
     var running by remember { mutableStateOf(false) }
-    LaunchedEffect(reload) {
-        history = runCatching { vm.repo.labMarkersByKey("my-whoop", "ortho_hr_rise").sortedBy { it.takenAt } }.getOrDefault(emptyList())
-        peaks = runCatching { vm.repo.labMarkersByKey("my-whoop", "ortho_hr_peak_rise").sortedBy { it.takenAt } }.getOrDefault(emptyList())
-    }
-    NoopCard(padding = 18.dp) {
+    LaunchedEffect(reload) { points = loadStandUpPoints(vm) }
+    NoopCard(modifier = Modifier.clickable(onClick = onOpen), padding = 18.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Overline("Morning stand-up check")
-            val last = history.lastOrNull()
-            if (last?.value != null) {
-                val band = StandUpTest.hrBand(last.value, age)
-                val col = when (band) {
-                    StandUpTest.HrBand.USUAL -> Palette.statusPositive
-                    StandUpTest.HrBand.HIGH_NORMAL -> Palette.statusWarning
-                    StandUpTest.HrBand.ABOVE_THRESHOLD -> Palette.statusCritical
-                }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Overline("Morning stand-up check", modifier = Modifier.weight(1f))
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Open stand-up trends",
+                    tint = Palette.textTertiary, modifier = Modifier.size(20.dp))
+            }
+            val last = points.lastOrNull()
+            if (last != null) {
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text("+${last.value.roundToInt()} bpm", style = NoopType.number(30f), color = col)
-                    Spacer(Modifier.width(8.dp))
-                    Text("on standing, ${dayLabel(last.takenAt)}", style = NoopType.subhead, color = Palette.textSecondary,
-                        modifier = Modifier.padding(bottom = 4.dp))
-                }
-                if (history.size >= 2) {
-                    val byDay = history.takeLast(30)
-                    TrendLines(
-                        series = listOf(
-                            TrendSeries("Stays up by", byDay.map { it.value }, Palette.accent),
-                            TrendSeries("First-minute peak", byDay.map { r -> peaks.firstOrNull { kotlin.math.abs(it.takenAt - r.takenAt) < 600 }?.value }, Palette.statusWarning, dashed = true),
-                        ),
-                        xLabels = byDay.map { dayLabel(it.takenAt) },
-                        reference = 30.0, referenceLabel = "30 bpm threshold (dashed line)",
-                        height = 130.dp,
-                    )
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text("+${last.rise.roundToInt()} bpm", style = NoopType.number(30f), color = standUpColor(last.rise, age))
+                            Spacer(Modifier.width(8.dp))
+                            Text("on standing", style = NoopType.subhead, color = Palette.textSecondary,
+                                modifier = Modifier.padding(bottom = 4.dp))
+                        }
+                        Text("${standUpBandLabel(last.rise, age)} · ${standUpDayLabel(last.takenAt)}",
+                            style = NoopType.caption, color = Palette.textTertiary)
+                    }
+                    val recent = points.takeLast(14).map { it.rise }
+                    if (recent.size >= 2) {
+                        MiniSpark(recent, Palette.accent, Modifier.width(96.dp).height(36.dp))
+                    }
                 }
             } else {
-                Text("How much your heart rate jumps when you stand up, tracked over time. Useful with low blood pressure: " +
-                    "a big or growing rise is worth showing your doctor.", style = NoopType.subhead, color = Palette.textSecondary)
+                Text("How much your heart rate jumps when you stand up, tracked over time. Best right after waking, " +
+                    "before coffee, with the band on.", style = NoopType.subhead, color = Palette.textSecondary)
             }
-            Text("Best done right after waking, before coffee and before a big drink, with the band on and connected.",
-                style = NoopType.caption, color = Palette.textTertiary)
             PrimaryActionButton("Start the stand-up check", Icons.Filled.AccessibilityNew) { running = true }
         }
     }
@@ -108,7 +124,7 @@ internal fun StandUpTestCard(vm: AppViewModel, age: Int) {
 private enum class Phase { INTRO, LYING, STANDING, RESULT }
 
 @Composable
-private fun StandUpTestDialog(vm: AppViewModel, age: Int, onClose: () -> Unit) {
+internal fun StandUpTestDialog(vm: AppViewModel, age: Int, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val live by vm.live.collectAsStateWithLifecycle()
     var phase by remember { mutableStateOf(Phase.INTRO) }
@@ -265,4 +281,4 @@ private fun rowsFor(r: StandUpTest.Result, sysDrop: Double?, diaDrop: Double?, s
 }
 
 private val DAY_FMT = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
-private fun dayLabel(ts: Long): String = Instant.ofEpochSecond(ts).atZone(ZoneId.systemDefault()).toLocalDate().format(DAY_FMT)
+internal fun standUpDayLabel(ts: Long): String = Instant.ofEpochSecond(ts).atZone(ZoneId.systemDefault()).toLocalDate().format(DAY_FMT)

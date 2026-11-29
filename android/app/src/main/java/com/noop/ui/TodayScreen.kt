@@ -306,6 +306,8 @@ fun TodayScreen(
     // destinations. Defaulted to no-ops so the call site stays compiling; AppRoot binds them to nav.navigate(...)
     // like onOpenHydration.
     onOpenStress: () -> Unit = {},
+    // Fork: the morning stand-up card opens its own trend screen.
+    onOpenStandUp: () -> Unit = {},
     onOpenHealth: () -> Unit = {},
     // Every metric/vital card (HRV, Resting HR, Respiratory, SpO₂, Skin Temp, Fitness age, Vitality, Steps,
     // Calories) opens ITS OWN focused detail trend, not the shared Health hub (2026-07-03: cards were
@@ -1693,6 +1695,7 @@ fun TodayScreen(
                 TodaySection.ADDED_CARDS ->
                     selectedDayOffset == 0 && enabledHostedCards.isNotEmpty()
                 TodaySection.LIGHT_WINDOW -> selectedDayOffset == 0
+                TodaySection.STAND_UP -> selectedDayOffset == 0
                 // Fork: Latest Workouts lives on the Workouts tab only (it's in the bottom bar now).
                 TodaySection.WORKOUTS -> false
                 else -> true
@@ -1942,6 +1945,10 @@ fun TodayScreen(
                         // Fork: the light / UV window, moved here from Nutrition.
                         TodaySection.LIGHT_WINDOW -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             LightWindowTab(viewModel, compact = true)
+                        }
+                        // Fork: the morning stand-up check, moved here from Health. Tap opens the trend screen.
+                        TodaySection.STAND_UP -> Box(modifier = Modifier.fillMaxWidth().staggeredAppear(stagger)) {
+                            StandUpTodayCard(vm = viewModel, age = profileStore.age, onOpen = onOpenStandUp)
                         }
                         TodaySection.ADDED_CARDS -> HostedCardsSection(
                             effortScale = effortScale,

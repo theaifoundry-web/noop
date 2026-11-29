@@ -40,7 +40,10 @@ enum class TodaySection(val raw: String, @StringRes val titleRes: Int) {
     ADDED_CARDS("addedCards", R.string.today_section_added_cards),
 
     /** Fork: the light / UV window (moved here from Nutrition). Sits under Your cards by default. */
-    LIGHT_WINDOW("lightWindow", R.string.today_section_light_window);
+    LIGHT_WINDOW("lightWindow", R.string.today_section_light_window),
+
+    /** Fork: the morning stand-up check (moved here from Health). Sits under the light window by default. */
+    STAND_UP("standUp", R.string.today_section_stand_up);
 
     companion object {
         fun fromRaw(raw: String?): TodaySection? = entries.firstOrNull { it.raw == raw }
@@ -49,7 +52,7 @@ enum class TodaySection(val raw: String, @StringRes val titleRes: Int) {
          *  journal widget (#656) is last by default, where it was first added, above the data-sources card. */
         val defaultOrder: List<TodaySection> = listOf(
             HERO, LIVE_SESSION, SYNTHESIS, KEY_METRICS, WORKOUTS, HEART_RATE, RECOVERY_VITALS, YOUR_CARDS,
-            LIGHT_WINDOW, MENSTRUAL_CYCLE, JOURNAL, ADDED_CARDS,
+            LIGHT_WINDOW, STAND_UP, MENSTRUAL_CYCLE, JOURNAL, ADDED_CARDS,
         )
     }
 }

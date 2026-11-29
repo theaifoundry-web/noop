@@ -209,8 +209,7 @@ fun HealthScreen(
             item { Spacer(Modifier.height(Metrics.selectorTopUp)) }
             // Fork: the VO₂max-only Fitness Age and Body Age are merged into one live Fitness Age.
             item { VitalitySection(vm = vm, days = days, profile = profile) }
-            // Fork: morning stand-up (orthostatic) check.
-            item { StandUpTestCard(vm, profile.age) }
+            // Fork: the morning stand-up check moved to Today (StandUpTodayCard), with its own trend screen.
             // SKIN TEMPERATURE (v5 pillar) — Cycle awareness (opt-in), Body clock + an illness heads-up,
             // each from a pure engine RESULT the ViewModel publishes. A section of Health, never its own
             // destination (umbrella §2.4). Non-clinical observations about your own numbers.

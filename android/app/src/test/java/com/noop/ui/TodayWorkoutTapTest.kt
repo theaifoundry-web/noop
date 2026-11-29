@@ -33,7 +33,7 @@ class TodayWorkoutTapTest {
      * raw substring search matches the prose describing the code rather than the code.
      */
     private fun workoutsSectionBody(source: String): String {
-        val start = source.indexOf("private fun TodayWorkoutsSection(")
+        val start = source.indexOf("fun TodayWorkoutsSection(")
         assertTrue("TodayWorkoutsSection not found", start > 0)
         val next = source.indexOf("\n@Composable", start)
         val body = source.substring(start, if (next > start) next else source.length)

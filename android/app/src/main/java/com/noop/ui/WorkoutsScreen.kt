@@ -174,6 +174,8 @@ fun WorkoutsScreen(vm: AppViewModel) {
     // The manual add/edit dialog target: Some(null) = add, Some(row) = edit, null = closed.
     var dialog by remember { mutableStateOf<DialogTarget?>(null) }
     var showLiveSession by remember { mutableStateOf(false) }
+    var latestDetail by remember { mutableStateOf<WorkoutRow?>(null) }
+    latestDetail?.let { row -> WorkoutDetailSheet(vm = vm, row = row, onDismiss = { latestDetail = null }) }
     val sessionCtx = LocalContext.current
     if (showLiveSession) {
         androidx.compose.ui.window.Dialog(
@@ -294,6 +296,12 @@ fun WorkoutsScreen(vm: AppViewModel) {
                 if (LiveSessionRunner.active.value == null) startOrResumeLiveSession(vm, sessionCtx)
                 showLiveSession = true
             })
+        }
+        // Fork: the Latest Workouts feed moved here from Today.
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TodayWorkoutsSection(allRows, onSelect = { latestDetail = it })
+            }
         }
 
         if (allRows.isEmpty()) {

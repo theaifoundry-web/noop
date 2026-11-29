@@ -46,9 +46,15 @@ class MoreNavigationContractTest {
             "Every generated More row must keep using the shared navigation callback",
             source.contains("MoreRow(dest = dest, onClick = { onNavigate(dest.route) })"),
         )
+        // Fork: bottom-tab taps go through selectTab, which keeps the top-level save/restore switch
+        // (navigateTopLevel) and additionally lands on the tab's root (re-tap pops a detail screen).
         assertTrue(
-            "Bottom-tab selections must retain top-level state save/restore",
-            source.contains("if (dest.route != currentRoute) nav.navigateTopLevel(dest.route)"),
+            "Bottom-tab selections must go through selectTab",
+            source.contains("onTabSelected = { dest -> nav.selectTab(dest.route) }"),
+        )
+        assertTrue(
+            "selectTab must keep the top-level state save/restore switch",
+            source.contains("navigateTopLevel(route) if (currentDestination?.route != route && inStack(route)) popBackStack(route, inclusive = false)"),
         )
     }
 }

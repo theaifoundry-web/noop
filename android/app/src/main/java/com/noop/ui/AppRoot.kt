@@ -590,9 +590,7 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                 if (!BottomBarStyleStore.overlay) {
                     GlassBottomBar(
                         current = current,
-                        onTabSelected = { dest ->
-                            if (dest.route != currentRoute) nav.navigateTopLevel(dest.route)
-                        },
+                        onTabSelected = { dest -> nav.selectTab(dest.route) },
                     )
                 }
             },
@@ -959,9 +957,7 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
         // it reserves no space, so composing or not composing it never reflows content.
         if (BottomBarStyleStore.overlay && barPresent) GlassBottomBar(
             current = current,
-            onTabSelected = { dest ->
-                if (dest.route != currentRoute) nav.navigateTopLevel(dest.route)
-            },
+            onTabSelected = { dest -> nav.selectTab(dest.route) },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .graphicsLayer {
@@ -1350,6 +1346,37 @@ internal fun BrandMark(size: Dp = 22.dp) {
         // Solid WHITE "on-device core" dot at the centre (green ring + white core — iOS parity, no gold).
         drawCircle(color = Color.White, radius = stroke * 0.62f, center = center)
     }
+}
+
+/**
+ * Fork: what a bottom-bar tap does. It ALWAYS lands on that tab's root screen.
+ *
+ * Plain [navigateTopLevel] could not do that from a detail screen. Opening Stress from Today puts Stress on
+ * Today's stack; tapping Today then popped to the start destination with saveState and immediately
+ * restored that same saved stack, so the wearer stayed on Stress until they pressed Back. Re-tapping the
+ * tab you are in now pops to its root, and switching to a tab restores its saved state (scroll position)
+ * but drops any detail screen the restore brought back.
+ */
+internal fun NavHostController.selectTab(route: String) {
+    val start = graph.findStartDestination().route
+    fun inStack(r: String?): Boolean = r != null && runCatching { getBackStackEntry(r) }.isSuccess
+    if (currentDestination?.route == route) return
+    if (route != start && inStack(route)) {
+        // Inside this tab's own stack (a detail opened from it): back to its root.
+        popBackStack(route, inclusive = false)
+        return
+    }
+    if (route == start) {
+        // Only one non-start tab root is ever on the stack (navigateTopLevel pops to the start first).
+        val tabRoutes = (barLeadingTabs + barTrailingTabs).map { it.dest.route } + Destination.More.route
+        val onAnotherTab = tabRoutes.any { it != start && inStack(it) }
+        if (!onAnotherTab && inStack(route)) {
+            popBackStack(route, inclusive = false)
+            return
+        }
+    }
+    navigateTopLevel(route)
+    if (currentDestination?.route != route && inStack(route)) popBackStack(route, inclusive = false)
 }
 
 /** Navigate to a top-level destination with single-top + state save/restore. */

@@ -82,10 +82,15 @@ object CoachHealthContext {
         // Body Age.
         val extras = BodyExtrasLoader.load(repo, System.currentTimeMillis() / 1000L, profile.heightCm, profile.sex, profile.age.toDouble())
         runCatching {
-            val bodyAge = repo.latestMetricComputedUnion(activeStrapId, "body_age")?.value
+            // Fork: the SAME live number the app shows (FitnessAgeLive), the stored weekly value only as a fallback,
+            // so the coach never quotes a different Fitness Age from the screen next to it.
+            val live = runCatching {
+                com.noop.ui.FitnessAgeLive.inputs(days, profile, extras).let { if (profile.age > 0) VitalityEngine.compute(it)?.bodyAge else null }
+            }.getOrNull()
+            val bodyAge = live ?: repo.latestMetricComputedUnion(activeStrapId, "body_age")?.value
             val contribs = bodyAgeContributions(days, profile, extras)
             if (bodyAge != null || contribs.isNotEmpty()) {
-                sb.append("BODY AGE: ${bodyAge?.roundToInt() ?: "not computed yet"} (real age ${profile.age}). Factors in years (+ older, − younger): ")
+                sb.append("FITNESS AGE (the app's one age number, also called Body Age): ${bodyAge?.roundToInt() ?: "not computed yet"} (real age ${profile.age}). Factors in years (+ older, − younger): ")
                 sb.append(contribs.sortedByDescending { abs(it.lnHazard) }.joinToString("; ") { c ->
                     val y = c.lnHazard * 0.75 / (ln(2.0) / 8.0)
                     "${c.label} ${if (y >= 0) "+" else "−"}${f1(abs(y))}"

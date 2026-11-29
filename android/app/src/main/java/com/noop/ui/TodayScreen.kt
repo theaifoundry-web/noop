@@ -581,6 +581,23 @@ fun TodayScreen(
     var fitnessAgeToday by remember { mutableStateOf(viewModel.todayFitnessAgeCache) }
     var vo2maxToday by remember { mutableStateOf(viewModel.todayVo2maxCache) }
     var vitalityToday by remember { mutableStateOf(viewModel.todayVitalityCache) }
+    // Fork: today's daytime stress (mean of scored waking hours + how many), so the Stress card shows the
+    // SAME resolved number as the Stress screen (StressToday.resolve) instead of the morning-only read.
+    // todayCurve is memoised on today's HR fingerprint, so this costs nothing while HR is unchanged.
+    var stressDaytime by remember { mutableStateOf<Pair<Double?, Int>?>(null) }
+    val stressDayLifecycle = LocalLifecycleOwner.current
+    LaunchedEffect(viewModel.activeStrapId, stressDayLifecycle) {
+        stressDayLifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                StressWidgetProducer.todayCurve(
+                    viewModel.repo,
+                    viewModel.activeStrapId,
+                    personalBaseline = NoopPrefs.stressPersonalBaseline(context),
+                )?.let { stressDaytime = it.dayMean to it.scoredHours }
+                delay(StressWidgetProducer.RESCORE_INTERVAL_MS)
+            }
+        }
+    }
     LaunchedEffect(days) {
         // #849 re-mount guard: skip the whole-history scan when `days` is content-identical to the last load
         // (data class hashCode is a stable structural signature). The marker + cached values live on the
@@ -1902,7 +1919,7 @@ fun TodayScreen(
                             hrvDay = lastHrvDay,
                             rhrDay = lastRestingHrDay,
                             respDay = lastRespDay,
-                            stress = stressToday,
+                            stress = StressToday.resolve(stressToday, stressDaytime?.first, stressDaytime?.second ?: 0)?.score,
                             fitnessAge = fitnessAgeToday,
                             vo2max = vo2maxToday,
                             vitality = vitalityToday,
@@ -4539,7 +4556,8 @@ private fun dashboardCardValue(
             // seed the 30-day RHR/HRV baseline StressScreen reads, the front card has no number to show. The
             // old `?: NO_DATA` rendered a bare dash that read like a broken card; show the honest calibrating
             // state instead, matching the owner's reply on #706 and the StressScreen empty/calibrating copy.
-            stress?.let { it.roundToInt().toString() } ?: STRESS_CALIBRATING
+            // Fork: one decimal, as the Stress screen prints it, so "0" here and "0.4" there can't happen.
+            stress?.let { String.format(Locale.US, "%.1f", it) } ?: STRESS_CALIBRATING
         DashboardCard.FITNESS_AGE ->
             // Carries the bound symbol the Health hero uses (#2173), so a floored reading does not read
             // as an exact one here and as a bounded one there.

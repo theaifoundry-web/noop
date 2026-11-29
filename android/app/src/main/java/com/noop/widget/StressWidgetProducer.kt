@@ -35,6 +35,9 @@ internal object StressWidgetProducer {
         val points: List<StressPoint>,
         val epochDay: Long,
         val activityMaskedHours: Int,
+        /** Fork: the day's mean over the non-overlapping scored hours (DaytimeStress.Result.dayMean), and how many. */
+        val dayMean: Double? = null,
+        val scoredHours: Int = 0,
     )
 
     /** What the last computation saw and produced, swapped in as ONE value.
@@ -49,6 +52,8 @@ internal object StressWidgetProducer {
         val personalBaseline: Boolean,
         val points: List<StressPoint>,
         val activityMaskedHours: Int,
+        val dayMean: Double? = null,
+        val scoredHours: Int = 0,
     )
 
     /**
@@ -176,7 +181,7 @@ internal object StressWidgetProducer {
                 it.day == day && it.fingerprint == fingerprint
             }
             if (memoHit != null) {
-                return@runCatching Curve(memoHit.points, day, memoHit.activityMaskedHours)
+                return@runCatching Curve(memoHit.points, day, memoHit.activityMaskedHours, memoHit.dayMean, memoHit.scoredHours)
             }
 
             val hr = repo.hrSamplesUnion(deviceId, from, nowSeconds, limit = 200_000)
@@ -214,9 +219,10 @@ internal object StressWidgetProducer {
             memos = memos + (
                 personalBaseline to Memo(
                     fingerprint, day, personalBaseline, points, result.activityMaskedHours,
+                    result.dayMean, result.scored.size,
                 )
             )
-            Curve(points, day, result.activityMaskedHours)
+            Curve(points, day, result.activityMaskedHours, result.dayMean, result.scored.size)
         }.getOrNull()
     }
 

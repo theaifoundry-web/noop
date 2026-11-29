@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Restaurant
@@ -53,6 +55,7 @@ import androidx.compose.ui.Alignment
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -94,6 +97,11 @@ fun CoachScreen(
     // Opening from "Snap a meal" asks the coach to open the camera once (consumed so it never repeats).
     val cameraRequests = remember { if (CoachCamera.consume()) 1 else 0 }
 
+    // Fork: "New chat" floats over the chat (pinned at the top right), so it is one tap away however long the
+    // conversation gets, instead of sitting at the top of the scroll.
+    val coachMessages by com.noop.nutrition.NutritionCoachSession.ui.collectAsStateWithLifecycle()
+    val coachBusy by com.noop.nutrition.NutritionCoachSession.busy.collectAsStateWithLifecycle()
+    Box(Modifier.fillMaxSize()) {
     ScreenScaffold(
         title = uiString(R.string.l10n_coach_screen_coach_b32c9ad3),
         subtitle = "One coach for food, water, sleep, recovery, body, blood tests and your weekly reports, grounded in your own numbers.",
@@ -130,7 +138,35 @@ fun CoachScreen(
             TextButton(onClick = onOpenSettings) { Text("Morning brief", color = Palette.textSecondary) }
         }
     }
+    if (appVm != null && coachMessages.isNotEmpty()) {
+        NewChatButton(
+            enabled = !coachBusy,
+            onClick = { com.noop.nutrition.NutritionCoachSession.newChat() },
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 22.dp, end = 16.dp),
+        )
+    }
+    }
     if (showKeySettings) NutritionSettingsDialog(onDismiss = { showKeySettings = false })
+}
+
+/** Fork: the floating "New chat" pill pinned over the Coach chat. */
+@Composable
+private fun NewChatButton(enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(50)
+    Row(
+        modifier = modifier
+            .shadow(elevation = 6.dp, shape = shape, clip = false)
+            .clip(shape)
+            .background(if (enabled) Palette.accent else Palette.accent.copy(alpha = Palette.disabledOpacity))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp)
+            .semantics { contentDescription = "New chat" },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.Add, contentDescription = null, tint = Palette.surfaceBase, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("New chat", style = NoopType.subhead, color = Palette.surfaceBase)
+    }
 }
 
 // MARK: - Setup (no key saved)

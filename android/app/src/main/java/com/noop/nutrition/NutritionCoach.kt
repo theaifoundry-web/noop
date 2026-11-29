@@ -88,7 +88,12 @@ object NutritionCoach {
         /** Thumbnails of the photos sent with this message, in the order they were attached. */
         val images: List<Bitmap> = emptyList(),
         val events: List<CoachEvent> = emptyList(),
+        /** Fork: names of the files (PDF or text) sent with this message. */
+        val files: List<String> = emptyList(),
     )
+
+    /** Fork: a PDF or text file attached to a coach message. [mime] is application/pdf or text/plain. */
+    class CoachFile(val name: String, val mime: String, val bytes: ByteArray)
 
     // ------------------------------------------------------------------ prompt + tools
 
@@ -103,6 +108,11 @@ Health questions
 - The sleep score has parts (duration vs need, efficiency, deep + REM, bed/wake regularity, heart-rate wind-down before sleep). Body Age has factors in years. Use those breakdowns when asked why a number moved.
 - Blood tests and scale readings: you may say whether a value is inside or outside the reference range printed on their report, and what that marker generally reflects. Don't diagnose. For anything clearly out of range, or worrying symptoms, suggest they speak to their doctor.
 - They have low blood pressure with reduced blood flow to the brain on standing. Prefer advice that is safe for that (fluids, gradual position changes, smaller meals). Extra salt only if their doctor has agreed.
+
+Reports and files
+- Blood tests and smart-scale reports the user attaches with the paperclip are read by the app, checked by the user, and saved to their Lab Book before you see them. A message starting "[Report saved to Lab Book]" lists what was saved: those values are now in their records, marker charts, Blood age and Fitness Age. Don't ask them to enter the values again. Give a short read of what stands out against the printed ranges and their earlier results (get_lab_history), then one practical next step.
+- Other files (a PDF or text file that isn't one of those reports) arrive as a document. Read it and answer what they ask about it.
+- If a photo they send for logging is actually a blood or scale report, tell them to attach it with the paperclip so the values are saved, instead of logging food.
 
 Photos and descriptions
 - Identify every item on the plate or in the description. Estimate portions in grams or household measures from visual cues (a dinner plate is about 26 cm, a fork about 19 cm, a hand, the bowl or packaging).
@@ -258,6 +268,7 @@ Replies
      * request size (the reply to each photo message already says what was in it).
      */
     internal fun stripOlderPhotos(history: JSONArray) {
+        // Fork: files (PDF or text documents) are treated the same way as photos.
         var newestWithPhoto = -1
         for (i in 0 until history.length()) if (hasPhoto(history.optJSONObject(i))) newestWithPhoto = i
         for (i in 0 until newestWithPhoto) {
@@ -266,12 +277,20 @@ Replies
             val content = turn.optJSONArray("content") ?: continue
             val kept = JSONArray()
             var dropped = 0
+            var droppedFiles = 0
             for (j in 0 until content.length()) {
-                val b = content.optJSONObject(j)
-                if (b?.optString("type") == "image") dropped++ else kept.put(content.opt(j))
+                when (content.optJSONObject(j)?.optString("type")) {
+                    "image" -> dropped++
+                    "document" -> droppedFiles++
+                    else -> kept.put(content.opt(j))
+                }
             }
+            val what = listOfNotNull(
+                when (dropped) { 0 -> null; 1 -> "A photo"; else -> "$dropped photos" },
+                when (droppedFiles) { 0 -> null; 1 -> "a file"; else -> "$droppedFiles files" },
+            ).joinToString(" and ").replaceFirstChar { it.uppercase() }
             kept.put(JSONObject().put("type", "text").put("text",
-                "(${if (dropped == 1) "A photo" else "$dropped photos"} sent here earlier, no longer attached. Your reply to it says what was in it.)"))
+                "($what sent here earlier, no longer attached. Your reply to it says what was in it.)"))
             turn.put("content", kept)
         }
     }
@@ -279,7 +298,17 @@ Replies
     private fun hasPhoto(turn: JSONObject?): Boolean {
         if (turn?.optString("role") != "user") return false
         val c = turn.optJSONArray("content") ?: return false
-        return (0 until c.length()).any { c.optJSONObject(it)?.optString("type") == "image" }
+        return (0 until c.length()).any { c.optJSONObject(it)?.optString("type").let { t -> t == "image" || t == "document" } }
+    }
+
+    /** Fork: the API content block for an attached PDF or text file. */
+    internal fun documentBlock(f: CoachFile): JSONObject {
+        val source = if (f.mime == "application/pdf") {
+            JSONObject().put("type", "base64").put("media_type", "application/pdf").put("data", Base64.encodeToString(f.bytes, Base64.NO_WRAP))
+        } else {
+            JSONObject().put("type", "text").put("media_type", "text/plain").put("data", String(f.bytes, Charsets.UTF_8))
+        }
+        return JSONObject().put("type", "document").put("source", source).put("title", f.name.take(200))
     }
 
     /** Decode, rotate (via ImageDecoder on API 28+), shrink to ≤1568 px and JPEG-encode a picked photo. */
@@ -607,14 +636,22 @@ Replies
      * Send one user turn ([text] and/or up to [MAX_PHOTOS] JPEG [images]) and run tool calls until Claude finishes.
      * Updates [NutritionCoachSession] as it goes. Returns normally; errors land in the session's error.
      */
-    suspend fun send(ctx: Context, repo: WhoopRepository, text: String, images: List<Pair<ByteArray, Bitmap>> = emptyList()) {
+    suspend fun send(
+        ctx: Context,
+        repo: WhoopRepository,
+        text: String,
+        images: List<Pair<ByteArray, Bitmap>> = emptyList(),
+        files: List<CoachFile> = emptyList(),
+        /** Fork: what the chat bubble shows when it differs from what the coach is sent. */
+        displayText: String? = null,
+    ) {
         val s = NutritionCoachSession
         if (s.busy.value) return
         val key = NutritionStore.anthropicKey(ctx)
         if (key.isNullOrBlank()) { s.error.value = "Add your Anthropic API key first (Coach key and model)."; return }
         val trimmed = text.trim()
         val photos = images.take(MAX_PHOTOS)
-        if (trimmed.isEmpty() && photos.isEmpty()) return
+        if (trimmed.isEmpty() && photos.isEmpty() && files.isEmpty()) return
 
         s.busy.value = true
         s.error.value = null
@@ -622,7 +659,7 @@ Replies
             s.resetConversation()
             s.ui.value = s.ui.value + UiMsg(role = "note", text = "Started a fresh chat to keep things fast. Everything you logged is saved.")
         }
-        s.ui.value = s.ui.value + UiMsg(role = "user", text = trimmed, images = photos.map { it.second })
+        s.ui.value = s.ui.value + UiMsg(role = "user", text = displayText ?: trimmed, images = photos.map { it.second }, files = files.map { it.name })
 
         val model = NutritionStore.coachModel(ctx)
         val historyLenBefore = s.history.length()
@@ -648,8 +685,15 @@ Replies
                         .put("type", "base64").put("media_type", "image/jpeg")
                         .put("data", Base64.encodeToString(photo.first, Base64.NO_WRAP))))
                 }
+                files.forEach { content.put(documentBlock(it)) }
                 content.put(JSONObject().put("type", "text").put("text",
-                    trimmed.ifEmpty { if (photos.size > 1) "Please log what these photos show." else "Please log this meal." }))
+                    trimmed.ifEmpty {
+                        when {
+                            files.isNotEmpty() && photos.isEmpty() -> "Please read this file and tell me what matters in it."
+                            photos.size > 1 -> "Please log what these photos show."
+                            else -> "Please log this meal."
+                        }
+                    }))
                 s.history.put(JSONObject().put("role", "user").put("content", content))
                 stripOlderPhotos(s.history)
 

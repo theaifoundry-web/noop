@@ -37,6 +37,31 @@ class CoachPhotosTest {
         assertEquals(before, h.toString())
     }
 
+    @Test fun olderFilesAreDroppedLikePhotos() {
+        val doc = JSONObject().put("type", "document").put("source", JSONObject().put("type", "text").put("data", "hi"))
+        val h = JSONArray()
+            .put(user(doc, text("what is this?")))
+            .put(assistant("A letter."))
+            .put(user(img(), doc, text("and these?")))
+            .put(assistant("A meal and a letter."))
+            .put(user(img(), text("dinner")))
+        NutritionCoach.stripOlderPhotos(h)
+        val c0 = h.getJSONObject(0).getJSONArray("content")
+        assertEquals(2, c0.length())
+        assertTrue(c0.getJSONObject(1).getString("text").startsWith("(A file sent here earlier"))
+        val c2 = h.getJSONObject(2).getJSONArray("content")
+        assertTrue(c2.getJSONObject(c2.length() - 1).getString("text").startsWith("(A photo and a file sent here earlier"))
+        assertEquals(1, images(h.getJSONObject(4)))
+    }
+
+    @Test fun textFilesBecomeTextDocuments() {
+        val b = NutritionCoach.documentBlock(NutritionCoach.CoachFile("notes.txt", "text/plain", "ferritin 40".toByteArray()))
+        assertEquals("document", b.getString("type"))
+        assertEquals("text", b.getJSONObject("source").getString("type"))
+        assertEquals("ferritin 40", b.getJSONObject("source").getString("data"))
+        assertEquals("notes.txt", b.getString("title"))
+    }
+
     @Test fun limitIsSeveralPhotos() {
         assertTrue(NutritionCoach.MAX_PHOTOS in 2..10)
     }

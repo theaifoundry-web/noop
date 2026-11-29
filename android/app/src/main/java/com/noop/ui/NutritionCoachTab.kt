@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
@@ -58,6 +60,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.noop.ai.ReportExtractor
+import com.noop.ai.ReportFiles
 import com.noop.nutrition.NutritionCoach
 import com.noop.nutrition.NutritionCoachSession
 import com.noop.nutrition.NutritionStore
@@ -88,6 +92,12 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
     var photoError by remember { mutableStateOf<String?>(null) }
     // When the earliest gallery photo was taken (from its EXIF), so the coach logs the meal at that time.
     var pendingTakenAt by remember { mutableStateOf<Long?>(null) }
+    // Fork: the paperclip. A blood or scale report is reviewed and saved to the Lab Book; any other PDF or
+    // text file waits here to go with the next message.
+    var pendingFile by remember { mutableStateOf<NutritionCoach.CoachFile?>(null) }
+    var readingFile by remember { mutableStateOf(false) }
+    var fileInfo by remember { mutableStateOf<String?>(null) }
+    var review by remember { mutableStateOf<ReportExtractor.Result?>(null) }
 
     fun loadPhotos(uris: List<Uri>, fromGallery: Boolean = false) {
         if (uris.isEmpty()) return
@@ -114,6 +124,35 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
 
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(NutritionCoach.MAX_PHOTOS)) { uris ->
         loadPhotos(uris, fromGallery = true)
+    }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        readingFile = true
+        photoError = null
+        fileInfo = null
+        scope.launch {
+            try {
+                val o = ReportExtractor.extractAuto(context, uri)
+                val img = o.image
+                val f = o.file
+                when {
+                    o.result != null -> review = o.result
+                    img != null && pending.size < NutritionCoach.MAX_PHOTOS -> {
+                        pending = pending + img
+                        fileInfo = "Not a blood or scale report, so it's attached to your message as a photo."
+                    }
+                    f != null -> {
+                        pendingFile = f
+                        fileInfo = "Not a blood or scale report, so it's attached to your message for the coach to read."
+                    }
+                    else -> photoError = "Up to ${NutritionCoach.MAX_PHOTOS} photos per message."
+                }
+            } catch (e: Exception) {
+                photoError = e.message ?: "Couldn't read that file."
+            } finally {
+                readingFile = false
+            }
+        }
     }
     val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val uri = cameraUri
@@ -145,9 +184,12 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
     fun send(text: String) {
         if (busy) return
         val imgs = pending
-        if (text.isBlank() && imgs.isEmpty()) return
+        val files = listOfNotNull(pendingFile)
+        if (text.isBlank() && imgs.isEmpty() && files.isEmpty()) return
         input = ""
         pending = emptyList()
+        pendingFile = null
+        fileInfo = null
         photoError = null
         val taken = pendingTakenAt?.takeIf { imgs.isNotEmpty() }
         pendingTakenAt = null
@@ -160,7 +202,40 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
         } else text
         NutritionCoachSession.lastFailedText.value = null
         NutritionCoachSession.activeStrapId = viewModel.activeStrapId
-        NutritionCoachSession.scope.launch { NutritionCoach.send(context.applicationContext, viewModel.repo, outText, imgs) }
+        NutritionCoachSession.scope.launch { NutritionCoach.send(context.applicationContext, viewModel.repo, outText, imgs, files) }
+    }
+
+    review?.let { r ->
+        LabReportReviewDialog(
+            result = r,
+            onDismiss = { ReportFiles.discard(context, r.reportId); review = null },
+            onSave = { drafts, day, time ->
+                review = null
+                scope.launch {
+                    val saved = runCatching { saveReport(context, viewModel, r, drafts, day, time) }.getOrElse {
+                        photoError = "Couldn't save the report: ${it.message ?: "unknown error"}"
+                        return@launch
+                    }
+                    val label = r.kind.label.lowercase(java.util.Locale.getDefault())
+                    NutritionCoachSession.ui.value = NutritionCoachSession.ui.value + NutritionCoach.UiMsg(role = "note", text =
+                        "Saved ${saved.rows.size} values from your $label report ($day) to the Lab Book. Your records, marker charts, " +
+                            (if (r.kind == ReportExtractor.Kind.BLOOD) "Blood age " else "body composition ") + "and Fitness Age now use them." +
+                            (if (saved.skipped > 0) " ${saved.skipped} were already saved." else ""))
+                    // The next turn rebuilds the health picture so the coach sees the new Blood age and Fitness Age.
+                    NutritionCoachSession.healthContextAt = 0L
+                    if (saved.rows.isNotEmpty()) {
+                        NutritionCoachSession.activeStrapId = viewModel.activeStrapId
+                        NutritionCoachSession.scope.launch {
+                            NutritionCoach.send(
+                                context.applicationContext, viewModel.repo,
+                                ReportExtractor.coachMessage(r.kind, day, saved.rows, saved.skipped),
+                                displayText = "Here's my $label report from $day.",
+                            )
+                        }
+                    }
+                }
+            },
+        )
     }
 
     if (!hasKey) {
@@ -192,7 +267,8 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
                     Text("Your coach", style = NoopType.headline, color = Palette.textPrimary)
                 }
                 Text(
-                    "Send a photo of a meal, or ask anything about your health data. For example:",
+                    "Send a photo of a meal, or ask anything about your health data. Attach a blood test or smart-scale report " +
+                        "(photo or PDF) with the paperclip and it's saved straight to your Lab Book. For example:",
                     style = NoopType.subhead, color = Palette.textSecondary,
                 )
                 listOf(
@@ -214,10 +290,9 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
         }
         Spacer(Modifier.height(12.dp))
     } else {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Food and water the coach logs appear on the Nutrition screen.", style = NoopType.caption, color = Palette.textTertiary, modifier = Modifier.weight(1f))
-            TextButton(enabled = !busy, onClick = { NutritionCoachSession.newChat() }) { Text("New chat", color = Palette.accent) }
-        }
+        // Fork: "New chat" is the floating button CoachScreen pins over the chat, so it stays reachable.
+        Text("Food and water the coach logs appear on the Nutrition screen. Reports you attach are saved to the Lab Book.",
+            style = NoopType.caption, color = Palette.textTertiary)
         Spacer(Modifier.height(6.dp))
     }
 
@@ -259,13 +334,28 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
     // ---- composer
     NoopCard(padding = 12.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (preparing) {
+            if (preparing || readingFile) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Palette.accent)
-                    Text("Preparing photo…", style = NoopType.caption, color = Palette.textSecondary)
+                    Text(if (readingFile) "Reading the file…" else "Preparing photo…", style = NoopType.caption, color = Palette.textSecondary)
                 }
             }
             photoError?.let { Text(it, style = NoopType.caption, color = Palette.statusCritical) }
+            fileInfo?.let { Text(it, style = NoopType.caption, color = Palette.textTertiary) }
+            pendingFile?.let { f ->
+                Row(
+                    Modifier.clip(RoundedCornerShape(12.dp)).background(Palette.surfaceRaised).padding(start = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.Description, contentDescription = null, tint = Palette.accent, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(f.name, style = NoopType.subhead, color = Palette.textPrimary, maxLines = 1,
+                        modifier = Modifier.widthIn(max = 220.dp))
+                    IconButton(onClick = { pendingFile = null; fileInfo = null }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Remove ${f.name}", tint = Palette.textSecondary, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
             if (pending.isNotEmpty()) {
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -291,7 +381,11 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it.take(2000) },
-                placeholder = { Text(if (pending.isNotEmpty()) "Add details (optional): portion, oil, what you left…" else "Describe a meal, or ask about your sleep, body or tests", style = NoopType.body, color = Palette.textTertiary) },
+                placeholder = { Text(when {
+                    pendingFile != null -> "What should the coach do with this file?"
+                    pending.isNotEmpty() -> "Add details (optional): portion, oil, what you left…"
+                    else -> "Describe a meal, or ask about your sleep, body or tests"
+                }, style = NoopType.body, color = Palette.textTertiary) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 textStyle = NoopType.body.copy(color = Palette.textPrimary),
                 maxLines = 5,
@@ -304,8 +398,12 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
                 IconButton(enabled = !busy && !preparing && roomForMore, onClick = {
                     pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }) { Icon(Icons.Filled.Photo, contentDescription = "Pick photos", tint = Palette.accent) }
+                // Fork: blood test, smart-scale report, or any PDF / text file.
+                IconButton(enabled = !busy && !preparing && !readingFile && pendingFile == null, onClick = {
+                    pickFile.launch(arrayOf("application/pdf", "image/*", "text/plain", "text/csv"))
+                }) { Icon(Icons.Filled.AttachFile, contentDescription = "Attach a report or file", tint = Palette.accent) }
                 Spacer(Modifier.weight(1f))
-                val canSend = !busy && !preparing && (input.isNotBlank() || pending.isNotEmpty())
+                val canSend = !busy && !preparing && !readingFile && (input.isNotBlank() || pending.isNotEmpty() || pendingFile != null)
                 NoopButton(text = "Send", leadingIcon = Icons.AutoMirrored.Filled.Send, enabled = canSend) { send(input) }
             }
         }
@@ -337,6 +435,13 @@ private fun UserBubble(m: NutritionCoach.UiMsg) {
                                 modifier = Modifier.size(84.dp).clip(RoundedCornerShape(10.dp)))
                         }
                     }
+                }
+            }
+            m.files.forEach { name ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Description, contentDescription = null, tint = Palette.accent, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(name, style = NoopType.subhead, color = Palette.textPrimary, maxLines = 1)
                 }
             }
             if (m.text.isNotBlank()) Text(m.text, style = NoopType.body, color = Palette.textPrimary)

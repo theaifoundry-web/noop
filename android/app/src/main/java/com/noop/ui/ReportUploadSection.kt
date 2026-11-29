@@ -102,32 +102,48 @@ internal fun ReportUploadCard(vm: AppViewModel, onSaved: () -> Unit) {
     }
 
     review?.let { r ->
-        ReportReviewDialog(
+        LabReportReviewDialog(
             result = r,
             onDismiss = { ReportFiles.discard(context, r.reportId); review = null },
             onSave = { drafts, day, time ->
                 scope.launch {
-                    val all = ReportExtractor.rows(r, drafts, day, time)
-                    val rows = withContext(Dispatchers.IO) {
-                        // Same report uploaded twice: skip values already saved for that marker on that day.
-                        val fresh = all.filter { row ->
-                            val existing = runCatching { vm.repo.labMarkersByKey("my-whoop", row.markerKey) }.getOrDefault(emptyList())
-                            existing.none { it.day == row.day && it.value == row.value && it.valueText == row.valueText }
-                        }
-                        vm.repo.upsertLabMarkers(fresh)
-                        ReportFiles.add(context, ReportFiles.Entry(r.reportId, r.kind.name, day.toString(), System.currentTimeMillis() / 1000L, fresh.size))
-                        if (r.kind == ReportExtractor.Kind.SCALE) updateProfileWeight(context, vm, fresh)
-                        fresh
-                    }
-                    val skipped = all.size - rows.size
-                    Toast.makeText(context, "Saved ${rows.size} values from your ${r.kind.label.lowercase(Locale.getDefault())} report." +
-                        (if (skipped > 0) " $skipped were already saved." else ""), Toast.LENGTH_SHORT).show()
+                    val saved = saveReport(context, vm, r, drafts, day, time)
+                    Toast.makeText(context, "Saved ${saved.rows.size} values from your ${r.kind.label.lowercase(Locale.getDefault())} report." +
+                        (if (saved.skipped > 0) " ${saved.skipped} were already saved." else ""), Toast.LENGTH_SHORT).show()
                     review = null
                     onSaved()
                 }
             },
         )
     }
+}
+
+/** Fork: what [saveReport] wrote, and how many values were already saved from an earlier upload. */
+internal class SavedReport(val rows: List<com.noop.data.LabMarkerRow>, val skipped: Int)
+
+/**
+ * Fork: save the values the user kept from a reviewed report into the Lab Book. One path for the Lab Book
+ * upload card and the Coach's paperclip, so a report lands in the same records, charts, Blood age and
+ * Fitness Age whichever way it came in.
+ */
+internal suspend fun saveReport(
+    context: android.content.Context,
+    vm: AppViewModel,
+    r: ReportExtractor.Result,
+    drafts: List<ReportExtractor.Draft>,
+    day: LocalDate,
+    time: LocalTime,
+): SavedReport = withContext(Dispatchers.IO) {
+    val all = ReportExtractor.rows(r, drafts, day, time)
+    // Same report uploaded twice: skip values already saved for that marker on that day.
+    val fresh = all.filter { row ->
+        val existing = runCatching { vm.repo.labMarkersByKey("my-whoop", row.markerKey) }.getOrDefault(emptyList())
+        existing.none { it.day == row.day && it.value == row.value && it.valueText == row.valueText }
+    }
+    vm.repo.upsertLabMarkers(fresh)
+    ReportFiles.add(context, ReportFiles.Entry(r.reportId, r.kind.name, day.toString(), System.currentTimeMillis() / 1000L, fresh.size))
+    if (r.kind == ReportExtractor.Kind.SCALE) updateProfileWeight(context, vm, fresh)
+    SavedReport(fresh, all.size - fresh.size)
 }
 
 /** A newer scale weight becomes the profile weight (BMI, calorie targets, fitness maths use it). */
@@ -141,7 +157,7 @@ private suspend fun updateProfileWeight(context: android.content.Context, vm: Ap
 }
 
 @Composable
-private fun ReportReviewDialog(
+internal fun LabReportReviewDialog(
     result: ReportExtractor.Result,
     onDismiss: () -> Unit,
     onSave: (List<ReportExtractor.Draft>, LocalDate, LocalTime) -> Unit,

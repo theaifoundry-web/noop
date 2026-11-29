@@ -34,7 +34,7 @@ internal fun BodyAgeBreakdownCard(contributions: List<VitalityEngine.Contributio
     NoopCard(padding = 18.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Overline("What moves your Body Age")
+                Overline("What moves your Fitness Age")
                 Spacer(Modifier.weight(1f))
                 Text(signedYears(net), style = NoopType.headline,
                     color = if (net <= 0) Palette.statusPositive else Palette.statusWarning)
@@ -67,7 +67,7 @@ internal fun BodyAgeBreakdownCard(contributions: List<VitalityEngine.Contributio
                 Text("Add a blood test with ${miss.joinToString(", ") { MarkerCatalog.definition(it)?.displayName ?: it }} " +
                     "in the Lab Book to include your blood age.", style = NoopType.caption, color = Palette.textTertiary)
             }
-            Text("This breakdown is live. The Body Age number itself refreshes after the next sync. A wellness estimate from published risk studies, not a medical age.", style = NoopType.caption, color = Palette.textTertiary)
+            Text("Live: a new blood test or scale report counts straight away. A wellness estimate from published risk studies, not a medical age.", style = NoopType.caption, color = Palette.textTertiary)
         }
     }
 }

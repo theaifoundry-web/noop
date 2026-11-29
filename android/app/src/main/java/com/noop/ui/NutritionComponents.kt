@@ -60,6 +60,7 @@ internal fun metricColor(m: NutrientMetric): Color = when (m) {
     NutrientMetric.PROTEIN -> Palette.metricRose
     NutrientMetric.CARBS -> Palette.metricPurple
     NutrientMetric.FAT -> Palette.statusWarning
+    NutrientMetric.FIBER -> Palette.statusPositive
     NutrientMetric.WATER -> Palette.metricCyan
 }
 

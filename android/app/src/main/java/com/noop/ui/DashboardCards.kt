@@ -89,7 +89,10 @@ enum class DashboardCard(
         )
 
         /** Canonical order used to list the disabled remainder in the editor (matches iOS allCases order). */
-        val canonicalOrder: List<DashboardCard> = entries.toList()
+        val canonicalOrder: List<DashboardCard> = entries.filter { it != BLOOD_OXYGEN }
+
+        /** Fork: retired cards (blood oxygen isn't tracked). Old saved lists drop them on read. */
+        val retired: Set<DashboardCard> = setOf(BLOOD_OXYGEN)
 
         fun hiddenOptions(shown: List<DashboardCard>): List<DashboardCard> = canonicalOrder.filter { it !in shown }
     }
@@ -148,7 +151,7 @@ object DashboardCardPrefs {
             ?: trimmed.split(",").map { it.trim() }
 
         val seen = LinkedHashSet<DashboardCard>()
-        ids.forEach { token -> DashboardCard.fromRaw(token)?.let { seen.add(it) } }
+        ids.forEach { token -> DashboardCard.fromRaw(token)?.takeIf { it !in DashboardCard.retired }?.let { seen.add(it) } }
         return if (seen.isEmpty()) DashboardCard.defaultSelection else seen.toList()
     }
 

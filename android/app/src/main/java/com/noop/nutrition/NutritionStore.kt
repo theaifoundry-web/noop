@@ -73,8 +73,13 @@ object NutritionStore {
         else -> 0.0
     }
 
-    fun target(ctx: Context, m: NutrientMetric): Double =
-        prefs(ctx).getFloat(m.prefKey, defaultTarget(m).toFloat()).toDouble().coerceAtLeast(0.0)
+    fun target(ctx: Context, m: NutrientMetric): Double {
+        if (m == NutrientMetric.FIBER && !prefs(ctx).contains(m.prefKey)) {
+            // IOM adequate intake: 14 g per 1,000 kcal; never below 25 g.
+            return kotlin.math.max(25.0, kotlin.math.round(target(ctx, NutrientMetric.CALORIES) * 14.0 / 1000.0))
+        }
+        return prefs(ctx).getFloat(m.prefKey, defaultTarget(m).toFloat()).toDouble().coerceAtLeast(0.0)
+    }
 
     fun setTarget(ctx: Context, m: NutrientMetric, value: Double) {
         prefs(ctx).edit().putFloat(m.prefKey, value.coerceIn(0.0, if (m == NutrientMetric.WATER) 10000.0 else 10000.0).toFloat()).apply()

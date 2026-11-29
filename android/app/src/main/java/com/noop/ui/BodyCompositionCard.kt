@@ -1,5 +1,17 @@
 package com.noop.ui
 
+import androidx.compose.foundation.layout.fillMaxWidth
+
+import androidx.compose.foundation.shape.RoundedCornerShape
+
+import androidx.compose.ui.draw.clip
+
+import androidx.compose.foundation.background
+
+import androidx.compose.foundation.rememberScrollState
+
+import androidx.compose.foundation.horizontalScroll
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -64,7 +76,7 @@ internal fun BodyCompositionCard(markers: List<LabMarkerRow>) {
                     0 -> "Weekly smart-scale report is in. Next one due ${lastScale?.let { dateLabel(it + 7 * 86_400L) } ?: "in a week"}."
                     1 -> "It's been over a week since your last smart-scale report. Weigh in (same time of day, before eating) and upload it."
                     else -> if (lastScale == null) "Upload your smart-scale report once a week, same time of day, before eating, for clean trends."
-                        else "Over two weeks since your last smart-scale report. Body-composition factors in Body Age stop counting after 60 days."
+                        else "Over two weeks since your last smart-scale report. Body-composition factors in your Fitness Age stop counting after 60 days."
                 },
                 style = NoopType.caption, color = Palette.textTertiary,
             )
@@ -92,9 +104,32 @@ internal fun BodyCompositionCard(markers: List<LabMarkerRow>) {
                     }
                 }
             }
+            // Fork: an explicit metric picker for the chart (tapping a number above still works too).
+            val available = SCALE_CHART_KEYS.filter { k -> scale.any { it.markerKey == k } }
+            if (chartKey !in available && available.isNotEmpty()) chartKey = available.first()
+            Text("Chart", style = NoopType.caption, color = Palette.textTertiary)
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                available.forEach { k ->
+                    val sel = k == chartKey
+                    Text(
+                        MarkerCatalog.definition(k)?.displayName ?: k,
+                        style = NoopType.subhead,
+                        color = if (sel) androidx.compose.ui.graphics.Color.White else Palette.textSecondary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (sel) Palette.accent else Palette.surfaceRaised)
+                            .clickable { chartKey = k }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
             val series = scale.filter { it.markerKey == chartKey }.sortedBy { it.takenAt }.takeLast(26)
             if (series.size >= 1) {
-                Text("${MarkerCatalog.definition(chartKey)?.displayName ?: chartKey} by date (tap a number above to switch)",
+                Text("${MarkerCatalog.definition(chartKey)?.displayName ?: chartKey} by date" +
+                    if (series.size == 1) " (one report so far, the line starts with your second)" else "",
                     style = NoopType.subhead, color = Palette.textSecondary)
                 TrendLines(
                     series = listOf(TrendSeries(MarkerCatalog.definition(chartKey)?.displayName ?: chartKey, series.map { it.value }, Palette.metricCyan)),
@@ -117,7 +152,8 @@ internal fun BodyCompositionCard(markers: List<LabMarkerRow>) {
 @Composable
 internal fun BloodAgeCard(markers: List<LabMarkerRow>, ageYears: Int, heightCm: Double?, sex: String) {
     val now = System.currentTimeMillis() / 1000L
-    val x = BodyExtras.fromRows(markers, now, heightCm, sex.lowercase(Locale.US) == "female", ageYears.toDouble())
+    // Fork: fold lab spellings and units first (custom "serum_creatinine" etc. count as creatinine).
+    val x = BodyExtras.fromRows(com.noop.analytics.BodyExtrasLoader.normalise(markers), now, heightCm, sex.lowercase(Locale.US) == "female", ageYears.toDouble())
     val hasBlood = markers.any { com.noop.analytics.LabMarkerCategory.fromRaw(it.category) == com.noop.analytics.LabMarkerCategory.BLOOD_PANEL }
     if (!hasBlood && x.phenoAge == null) return
     NoopCard(padding = 18.dp) {
@@ -138,10 +174,14 @@ internal fun BloodAgeCard(markers: List<LabMarkerRow>, ageYears: Int, heightCm: 
                 }
                 Text("From your blood test of ${x.bloodTakenAt?.let { dateLabel(it) } ?: "—"}. Phenotypic Age (Levine 2018) combines nine routine " +
                     "markers into the age at which an average person has the same risk profile. Each year above your age carried about 9% " +
-                    "higher mortality in the original study. It counts in Body Age at 60% (some overlap with what the band measures) and " +
+                    "higher mortality in the original study. It counts in your Fitness Age at 60% (some overlap with what the band measures) and " +
                     "fades out between 6 and 18 months after the test.", style = NoopType.caption, color = Palette.textTertiary)
+            } else if (x.phenoMissing.isEmpty()) {
+                Text("All nine markers are there, but they're more than 3 months apart, or one value looks out of range " +
+                    "(usually a unit mix-up). Open the markers below and check the units.",
+                    style = NoopType.subhead, color = Palette.textSecondary)
             } else {
-                Text("Needs these from one blood test (within 3 months of each other): " +
+                Text("Found ${9 - x.phenoMissing.size} of the 9 markers. Still needed from one blood test (within 3 months of each other): " +
                     x.phenoMissing.joinToString(", ") { MarkerCatalog.definition(it)?.displayName ?: it } + ".",
                     style = NoopType.subhead, color = Palette.textSecondary)
                 Text("Ask for a full blood count, CRP, albumin, ALP, creatinine and fasting glucose. Your other blood values are saved and charted either way.",

@@ -163,8 +163,10 @@ $keyLines
             val ref = o.optString("reference").trim().takeIf { it.isNotEmpty() && it != "null" }
             val snake = rawKey.removePrefix("custom:").lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_").trim('_')
                 .ifEmpty { name.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_").trim('_') }
-            val custom = MarkerCatalog.definition(snake) == null
-            val key = snake
+            // Fork: fold lab spellings ("Serum Creatinine", "Alkaline Phosphatase") onto catalog keys.
+            val key = if (MarkerCatalog.definition(snake) != null) snake
+                else com.noop.analytics.LabAliases.canonicalKey(rawKey, name, unit) ?: snake
+            val custom = MarkerCatalog.definition(key) == null
             if (key.isBlank() || !seen.add(key)) continue
             val printed = (vt ?: v?.let { fmt(it) } ?: "—") + if (unit.isNotEmpty()) " $unit" else ""
             if (custom) {

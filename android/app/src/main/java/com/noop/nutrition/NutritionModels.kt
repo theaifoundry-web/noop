@@ -77,6 +77,7 @@ data class DayTotals(
         NutrientMetric.PROTEIN -> proteinG
         NutrientMetric.CARBS -> carbsG
         NutrientMetric.FAT -> fatG
+        NutrientMetric.FIBER -> fiberG
         NutrientMetric.WATER -> waterMl
     }
 
@@ -100,6 +101,8 @@ enum class NutrientMetric(
     PROTEIN("Protein", "g", TargetKind.MINIMUM, "target_protein"),
     CARBS("Carbs", "g", TargetKind.AIM, "target_carbs"),
     FAT("Fat", "g", TargetKind.AIM, "target_fat"),
+    /** Fork: fibre, a floor (more is fine). Default 14 g per 1,000 kcal of the calorie target, at least 25 g. */
+    FIBER("Fibre", "g", TargetKind.MINIMUM, "target_fiber"),
     WATER("Water", "ml", TargetKind.MINIMUM, "target_water"),
 }
 

@@ -305,7 +305,7 @@ fun TrendsExploreScreen(vm: AppViewModel) {
                     seriesSource = src,
                 )
             }
-        builtInMetrics + extras
+        builtInMetrics.filter { it.key != "spo2" } + extras
     }
 
     // Effort display scale (#268) , carried on the selected spec so the Effort column's value + unit

@@ -92,7 +92,7 @@ object ScheduledReportPolicy {
     fun morningCopy(chargePct: Int?, restPct: Int?): Pair<String, String>? {
         val parts = ArrayList<String>(2)
         chargePct?.let { parts.add("Charge $it") }
-        restPct?.let { parts.add("Rest $it") }
+        restPct?.let { parts.add("Sleep $it") }
         if (parts.isEmpty()) return null
         val title = "Good morning: last night's recap"
         val body = parts.joinToString(" · ") +

@@ -21,6 +21,22 @@ class LabAliasesTest {
         assertNull(LabAliases.canonicalKey("custom:esr"))
     }
 
+    @Test fun matchesLooserPrintedNamesButNotLookalikes() {
+        assertEquals("fasting_glucose", LabAliases.canonicalKey("custom:x", "Fasting Blood Sugar (FBS)"))
+        assertEquals("fasting_glucose", LabAliases.canonicalKey("custom:x", "Glucose - Fasting, Plasma"))
+        assertEquals("albumin", LabAliases.canonicalKey("custom:x", "Albumin, Serum (BCG method)"))
+        assertEquals("alp", LabAliases.canonicalKey("custom:x", "Alkaline Phosphatase (ALP), Serum"))
+        assertEquals("creatinine", LabAliases.canonicalKey("custom:x", "Creatinine, Serum (Enzymatic)"))
+        assertEquals("rdw", LabAliases.canonicalKey("custom:x", "Red Cell Distribution Width (RDW-CV)", "%"))
+        // Lookalikes that must NOT count as a Blood Age input.
+        assertNull(LabAliases.canonicalKey("custom:x", "Albumin/Globulin Ratio"))
+        assertNull(LabAliases.canonicalKey("custom:x", "Urine Microalbumin"))
+        assertNull(LabAliases.canonicalKey("custom:x", "Creatinine Clearance"))
+        assertNull(LabAliases.canonicalKey("custom:x", "Post Prandial Blood Sugar"))
+        assertNull(LabAliases.canonicalKey("custom:x", "RDW-SD", "fL"))
+        assertNull(LabAliases.canonicalKey("custom:x", "Neutrophil Lymphocyte Ratio"))
+    }
+
     @Test fun convertsIndianLabUnits() {
         assertEquals(7.2, LabUnits.toCanonical("wbc", 7200.0, "cells/cumm")!!, 1e-9)
         assertEquals(7.2, LabUnits.toCanonical("wbc", 7.2, "10^3/mm3")!!, 1e-9)

@@ -50,7 +50,9 @@ import kotlin.math.roundToInt
  * window, when to protect your skin, and when to dim the lights, from today's UV forecast where you are.
  */
 @Composable
-internal fun LightWindowTab(viewModel: AppViewModel) {
+internal fun LightWindowTab(viewModel: AppViewModel, compact: Boolean = false) {
+    // Fork: on Today (compact) only the headline card shows; today's plan and the location picker open on tap,
+    // so a section under Your cards doesn't turn into three full cards and a text field.
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val tick = rememberMinuteTick()
@@ -60,6 +62,8 @@ internal fun LightWindowTab(viewModel: AppViewModel) {
     var refresh by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
+    var planOpen by remember { mutableStateOf(!compact) }
+    var locationOpen by remember { mutableStateOf(!compact) }
 
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
@@ -144,11 +148,21 @@ internal fun LightWindowTab(viewModel: AppViewModel) {
                 Text(p.sunset?.let { "Sunset ${clockOf(it)}" } ?: "", style = NoopType.caption, color = Palette.textTertiary)
             }
             status?.let { Text(it, style = NoopType.caption, color = Palette.statusWarning) }
+            if (compact) {
+                Row {
+                    Text(if (planOpen) "Hide today's plan" else "Show today's plan", style = NoopType.subhead, color = Palette.accent,
+                        modifier = Modifier.clickable { planOpen = !planOpen })
+                    Spacer(Modifier.weight(1f))
+                    Text(if (locationOpen) "Done" else "Change location", style = NoopType.subhead, color = Palette.accent,
+                        modifier = Modifier.clickable { locationOpen = !locationOpen })
+                }
+            }
         }
     }
+    if (!planOpen && !locationOpen) return
     Spacer(Modifier.height(14.dp))
 
-    NoopCard(padding = 18.dp) {
+    if (planOpen) NoopCard(padding = 18.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Overline("Today's plan")
             PlanRow(Palette.statusPositive, "Morning light (body clock)", "${clockOf(p.morningStart)}–${clockOf(p.morningEnd)}",
@@ -172,7 +186,8 @@ internal fun LightWindowTab(viewModel: AppViewModel) {
                 "Dim, warm lights and screens on night mode for the last 2–3 hours before bed (${clockOf(p.bed)}). Bright evening light pushes your body clock later.")
         }
     }
-    Spacer(Modifier.height(14.dp))
+    if (!locationOpen) return
+    if (planOpen) Spacer(Modifier.height(14.dp))
     NoopCard(padding = 16.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Overline("Location")

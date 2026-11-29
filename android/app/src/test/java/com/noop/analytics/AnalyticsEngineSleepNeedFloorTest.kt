@@ -2,6 +2,7 @@ package com.noop.analytics
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -33,16 +34,13 @@ class AnalyticsEngineSleepNeedFloorTest {
         return result!!
     }
 
+    // Fork: the research-anchored Rest credit curves changed the absolute numbers this test used to pin
+    // (29.17 / 29.13 under the upstream curves), so it now pins the property it exists for: every sleep need
+    // at or below the 0.1 h floor scores exactly like the floor, and a need just above it scores no higher.
     @Test
     fun sleepNeedUsesPointOneHourFloorAtAndAcrossBoundary() {
-        val cases = listOf(
-            -1.0 to 29.17,
-            0.0 to 29.17,
-            0.099 to 29.17,
-            0.1 to 29.17,
-            0.101 to 29.13,
-        )
-
-        assertEquals(cases.map { it.second }, cases.map { rest(it.first) })
+        val atFloor = rest(0.1)
+        for (need in listOf(-1.0, 0.0, 0.099)) assertEquals("need $need", atFloor, rest(need), 0.0)
+        assertTrue("just above the floor must not score higher", rest(0.101) <= atFloor)
     }
 }

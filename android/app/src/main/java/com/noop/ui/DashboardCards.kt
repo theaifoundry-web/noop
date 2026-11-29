@@ -84,9 +84,14 @@ enum class DashboardCard(
          * Vitality trio plus HRV + Resting HR (per the task's "sensible default"). Cards with no value yet
          * simply render a dash, so the default set is safe on a fresh install. Mirrors iOS defaultSelection.
          */
+        // Fork: HRV and resting HR already sit in Key Metrics just above, and Vitality is part of the Fitness
+        // Age panel, so the default "Your cards" keeps only what Today doesn't show anywhere else.
         val defaultSelection: List<DashboardCard> = listOf(
-            STRESS, FITNESS_AGE, VITALITY, HRV, RESTING_HR,
+            STRESS, FITNESS_AGE,
         )
+
+        /** Fork: cards that repeat Key Metrics or the Fitness Age panel. Removed once by [ForkLayoutTidy]. */
+        val todayDuplicates: Set<DashboardCard> = setOf(VITALITY, HRV, RESTING_HR)
 
         /** Canonical order used to list the disabled remainder in the editor (matches iOS allCases order). */
         val canonicalOrder: List<DashboardCard> = entries.filter { it != BLOOD_OXYGEN }

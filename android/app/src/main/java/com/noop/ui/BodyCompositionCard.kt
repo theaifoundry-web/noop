@@ -127,12 +127,16 @@ internal fun BodyCompositionCard(markers: List<LabMarkerRow>) {
                 }
             }
             val series = scale.filter { it.markerKey == chartKey }.sortedBy { it.takenAt }.takeLast(26)
-            if (series.size >= 1) {
-                Text("${MarkerCatalog.definition(chartKey)?.displayName ?: chartKey} by date" +
-                    if (series.size == 1) " (one report so far, the line starts with your second)" else "",
+            val chartName = MarkerCatalog.definition(chartKey)?.displayName ?: chartKey
+            if (series.size == 1) {
+                // Fork: one report draws a lone dot with the same date printed twice, which reads as a broken
+                // chart. Say plainly what's there and when the line starts instead.
+                Text("$chartName: one report so far (${dateLabel(series[0].takenAt)}). The trend line starts with your next report.",
                     style = NoopType.subhead, color = Palette.textSecondary)
+            } else if (series.size >= 2) {
+                Text("$chartName by date", style = NoopType.subhead, color = Palette.textSecondary)
                 TrendLines(
-                    series = listOf(TrendSeries(MarkerCatalog.definition(chartKey)?.displayName ?: chartKey, series.map { it.value }, Palette.metricCyan)),
+                    series = listOf(TrendSeries(chartName, series.map { it.value }, Palette.metricCyan)),
                     xLabels = series.map { dateLabel(it.takenAt) },
                     height = 140.dp,
                 )

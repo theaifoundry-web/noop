@@ -99,39 +99,31 @@ internal fun CaffeineWindowTab(viewModel: AppViewModel, onOpenSettings: () -> Un
             Text(headline, style = NoopType.title2, color = color)
             Text(sub, style = NoopType.subhead, color = Palette.textSecondary)
             CaffeineWindowChart(plan, now, l.intakes.map { CaffeineWindow.Intake(it.atEpochSec, it.mg) })
+            // Fork: the numbers that used to sit in a second "Caffeine in your body" card, folded in here so the
+            // same bedtime limit and curve aren't explained twice on one screen.
+            val overAtBed = plan.mgAtBedtime > plan.sleepSafeMg
             Row {
-                TimeLabel("Woke", clockOf(plan.wakeEpochSec), if (l.wakeFromSleepData) "from your sleep" else "usual time")
+                TimeLabel("In you now", "${plan.mgNow.roundToInt()} mg", null)
+                Spacer(Modifier.weight(1f))
+                TimeLabel("At bedtime", "${plan.mgAtBedtime.roundToInt()} mg", "limit ${plan.sleepSafeMg.roundToInt()} mg",
+                    valueColor = if (overAtBed) Palette.statusCritical else Palette.statusPositive)
                 Spacer(Modifier.weight(1f))
                 TimeLabel("Window", "${clockOf(plan.windowStartEpochSec)}–${plan.cutoffEpochSec?.let { clockOf(it) } ?: "closed"}", null)
-                Spacer(Modifier.weight(1f))
-                TimeLabel("Bed", "~${clockOf(plan.bedEpochSec)}", if (l.bedFromSleepData) "your typical" else "usual time")
             }
-        }
-    }
-    Spacer(Modifier.height(14.dp))
-
-    // ---- level chart
-    NoopCard(padding = 18.dp) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Overline("Caffeine in your body (estimate)")
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text("${plan.mgNow.roundToInt()}", style = NoopType.number(30f, FontWeight.Bold), color = Palette.textPrimary)
-                Text(" mg now", style = NoopType.subhead, color = Palette.textSecondary)
-                Spacer(Modifier.weight(1f))
-                val bedCol = if (plan.mgAtBedtime > plan.sleepSafeMg) Palette.statusCritical else Palette.statusPositive
-                Text("${plan.mgAtBedtime.roundToInt()} mg at bedtime", style = NoopType.subhead, color = bedCol)
-            }
-            Text("Sleep-safe level at bedtime: ${plan.sleepSafeMg.roundToInt()} mg (the dashed line in the chart above).",
-                style = NoopType.caption, color = Palette.textTertiary)
-            if (plan.mgAtBedtime > plan.sleepSafeMg) {
+            Text(
+                "Woke ${clockOf(plan.wakeEpochSec)} (${if (l.wakeFromSleepData) "from your sleep" else "your usual time"}) · " +
+                    "bed ~${clockOf(plan.bedEpochSec)} (${if (l.bedFromSleepData) "your typical" else "your usual time"}).",
+                style = NoopType.caption, color = Palette.textTertiary,
+            )
+            if (overAtBed) {
                 Text(
-                    "At your bedtime there will still be about ${plan.mgAtBedtime.roundToInt()} mg in your body. In studies, that much " +
-                        "costs sleep even when you fall asleep fine: less deep sleep and more waking in the night.",
+                    "About ${plan.mgAtBedtime.roundToInt()} mg will still be in you at bedtime. In studies that much costs sleep even " +
+                        "when you fall asleep fine: less deep sleep and more waking in the night.",
                     style = NoopType.caption, color = Palette.statusCritical,
                 )
             }
             plan.safeAgainEpochSec?.let {
-                Text("Back under the sleep-safe level around ${clockOf(it)}.", style = NoopType.caption, color = Palette.textSecondary)
+                Text("Back under the bedtime limit around ${clockOf(it)}.", style = NoopType.caption, color = Palette.textSecondary)
             }
             if (plan.assumedDoseCount > 0) {
                 Text("${plan.assumedDoseCount} drink(s) had no amount, so they're counted as a 107 mg coffee.", style = NoopType.caption, color = Palette.textTertiary)
@@ -236,7 +228,7 @@ internal fun CaffeineWindowTab(viewModel: AppViewModel, onOpenSettings: () -> Un
 private fun heroText(plan: CaffeineWindow.Plan, now: Long): Triple<String, String, Color> {
     val cut = plan.cutoffEpochSec
     return when (plan.phase) {
-        CaffeineWindow.Phase.BEFORE_WAKE -> Triple("Rest first", "Your window opens about 90 minutes after you wake.", Palette.textSecondary)
+        CaffeineWindow.Phase.BEFORE_WAKE -> Triple("Not up yet", "Your window opens about 90 minutes after you wake.", Palette.textSecondary)
         CaffeineWindow.Phase.BUFFER -> Triple(
             "Hold off until ${clockOf(plan.windowStartEpochSec)}",
             if (plan.windowEmpty) "There's no room for caffeine today without affecting tonight's sleep." else
@@ -263,74 +255,11 @@ private fun heroText(plan: CaffeineWindow.Plan, now: Long): Triple<String, Strin
 }
 
 @Composable
-private fun TimeLabel(title: String, value: String, note: String?) {
+private fun TimeLabel(title: String, value: String, note: String?, valueColor: Color = Palette.textPrimary) {
     Column {
         Text(title, style = NoopType.caption, color = Palette.textTertiary)
-        Text(value, style = NoopType.bodyNumber, color = Palette.textPrimary)
+        Text(value, style = NoopType.bodyNumber, color = valueColor)
         if (note != null) Text(note, style = NoopType.footnote, color = Palette.textTertiary)
-    }
-}
-
-/** Wake → bed bar: yellow buffer, green window, red after cut-off; a now marker and dots for drinks. */
-@Composable
-private fun WindowTimeline(plan: CaffeineWindow.Plan, now: Long, drinks: List<Long>) {
-    val yellow = Palette.statusWarning
-    val green = Palette.statusPositive
-    val red = Palette.statusCritical
-    val nowCol = Palette.textPrimary
-    val dot = Palette.metricAmber
-    Canvas(Modifier.fillMaxWidth().height(30.dp)) {
-        val start = plan.wakeEpochSec
-        val end = plan.bedEpochSec
-        if (end <= start) return@Canvas
-        fun x(t: Long): Float = ((t - start).toFloat() / (end - start)).coerceIn(0f, 1f) * size.width
-        val h = 12.dp.toPx()
-        val top = (size.height - h) / 2f
-        val r = CornerRadius(h / 2f, h / 2f)
-        val ws = x(plan.windowStartEpochSec)
-        val cut = plan.cutoffEpochSec?.let { x(max(it, plan.windowStartEpochSec)) } ?: ws
-        drawRoundRect(red.copy(alpha = 0.75f), Offset(0f, top), Size(size.width, h), r)
-        if (cut > 0f) drawRoundRect(green.copy(alpha = 0.85f), Offset(0f, top), Size(cut, h), r)
-        if (ws > 0f) drawRoundRect(yellow.copy(alpha = 0.9f), Offset(0f, top), Size(ws, h), r)
-        drinks.filter { it in start..end }.forEach { t ->
-            drawCircle(dot, radius = 4.dp.toPx(), center = Offset(x(t), size.height / 2f))
-            drawCircle(Color.White, radius = 4.dp.toPx(), center = Offset(x(t), size.height / 2f), style = Stroke(1.5.dp.toPx()))
-        }
-        if (now in start..end) {
-            val nx = x(now)
-            drawLine(nowCol, Offset(nx, 0f), Offset(nx, size.height), strokeWidth = 2.5.dp.toPx(), cap = StrokeCap.Round)
-        }
-    }
-}
-
-@Composable
-private fun CaffeineCurve(points: List<Pair<Long, Double>>, from: Long, to: Long, safeMg: Double, now: Long, bed: Long) {
-    val line = Palette.metricAmber
-    val safe = Palette.statusPositive
-    val grid = Palette.hairline
-    val nowCol = Palette.textSecondary
-    val bedCol = Palette.accent
-    Canvas(Modifier.fillMaxWidth().height(130.dp)) {
-        if (to <= from) return@Canvas
-        val maxY = max(safeMg * 2.5, points.maxOfOrNull { it.second } ?: 0.0) * 1.1
-        fun x(t: Long): Float = ((t - from).toFloat() / (to - from)).coerceIn(0f, 1f) * size.width
-        fun y(v: Double): Float = size.height - (v / maxY).toFloat().coerceIn(0f, 1f) * size.height
-        for (i in 1..3) drawLine(grid, Offset(0f, size.height * i / 4f), Offset(size.width, size.height * i / 4f), strokeWidth = 1f)
-        drawLine(safe, Offset(0f, y(safeMg)), Offset(size.width, y(safeMg)), strokeWidth = 1.5.dp.toPx(),
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)))
-        val bx = x(bed)
-        drawLine(bedCol.copy(alpha = 0.6f), Offset(bx, 0f), Offset(bx, size.height), strokeWidth = 1.dp.toPx())
-        if (points.isNotEmpty()) {
-            val path = Path()
-            points.forEachIndexed { i, (t, v) -> if (i == 0) path.moveTo(x(t), y(v)) else path.lineTo(x(t), y(v)) }
-            val fill = Path().apply { addPath(path); lineTo(x(points.last().first), size.height); lineTo(x(points.first().first), size.height); close() }
-            drawPath(fill, line.copy(alpha = 0.15f))
-            drawPath(path, line, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round))
-        }
-        if (now in from..to) {
-            drawLine(nowCol, Offset(x(now), 0f), Offset(x(now), size.height), strokeWidth = 1.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 6f)))
-        }
     }
 }
 

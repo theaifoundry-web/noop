@@ -108,7 +108,7 @@ object WeeklyReportBuilder {
             if (body.weightEnd != null) add(WeeklyReport.Line("weight", "Weight (scale)", body.weightEnd, body.weightStart, "kg", null, 1))
             if (body.bodyFatEnd != null) add(WeeklyReport.Line("body_fat", "Body fat (scale)", body.bodyFatEnd, body.bodyFatStart, "%", false, 1))
             if (body.standUpRise != null) add(WeeklyReport.Line("standup", "Stand-up heart rate rise", body.standUpRise, null, "bpm", false))
-            if (body.bodyAge != null) add(WeeklyReport.Line("body_age", "Body Age", body.bodyAge, null, "yrs", false, 0))
+            if (body.bodyAge != null) add(WeeklyReport.Line("body_age", "Fitness Age", body.bodyAge, null, "yrs", false, 0))
         }.filter { it.value != null }
 
         val wins = lines.filter { it.verdict > 0 }

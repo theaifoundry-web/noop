@@ -1805,7 +1805,7 @@
     <string name="l10n_today_screen_baselines_learned_on_device_over_14_359f6812">Baselines learned on-device over 14 days. Bars are an approximate read of each signal against a typical adult range, not medical advice.</string>
     <string name="l10n_today_screen_blood_oxygen_a8ad9ff5">Blood Oxygen</string>
     <string name="l10n_today_screen_breaths_per_minute_2b197c54">Breaths per minute</string>
-    <string name="l10n_today_screen_calories_3e62ecfe">Calories</string>
+    <string name="l10n_today_screen_calories_3e62ecfe">Burned</string>
     <string name="l10n_today_screen_card_title_value_e4bb76b3">%1$s: %2$s</string>
     <string name="l10n_today_screen_choose_which_tiles_show_on_your_a4e3acfb">Choose which tiles show on your Control Center and reorder them with the arrows.</string>
     <string name="l10n_today_screen_data_label_data_value_data_unit_27f6fd6b">%1$s %2$s %3$s</string>
@@ -1826,7 +1826,7 @@
     <string name="l10n_today_screen_no_cardio_load_yet_effort_builds_e952006c">No cardio load yet. Effort builds once your heart rate climbs into your effort zone (around 50% of your heart-rate reserve). A calm day honestly reads near zero.</string>
     <string name="l10n_today_screen_pct_ee63e247">%1$s%%</string>
     <string name="l10n_today_screen_profile_and_settings_9b3d12f2">Profile and settings</string>
-    <string name="l10n_today_screen_recovery_ea924f72">Recovery</string>
+    <string name="l10n_today_screen_recovery_ea924f72">Charge</string>
     <string name="l10n_today_screen_sync_chip_now_c9bc849a">now</string>
     <string name="l10n_today_screen_sync_chip_live_98aadb37">live</string>
     <string name="l10n_today_screen_sync_chip_syncing_desc_92daf60c">Syncing strap history, %1$s</string>
@@ -1852,7 +1852,7 @@
     <string name="l10n_today_screen_source_herosourcelabel_d3363687">Source: %1$s</string>
     <string name="l10n_today_screen_squarer_tiles_with_a_trend_graph_3c297dec">Squarer tiles with a trend graph under the bar.</string>
     <string name="l10n_today_screen_steps_cdde4f20">Steps</string>
-    <string name="l10n_today_screen_strain_79fe380e">Strain</string>
+    <string name="l10n_today_screen_strain_79fe380e">Effort</string>
     <string name="l10n_today_screen_synced_from_2aa7258b">Synced from</string>
     <string name="l10n_today_screen_synthesis_876bc749">SYNTHESIS</string>
     <string name="l10n_today_screen_unitformatter_effortdisplay_strain_effortscale_effort_53dbd951">%1$s Effort</string>
@@ -2331,7 +2331,7 @@
     <string name="today_hr_window_1h">1h</string>
     <string name="today_weight_latest">latest</string>
     <string name="today_weight_from_profile">from profile</string>
-    <string name="today_source_on_device">On-device</string>
+    <string name="today_source_on_device">NOOP</string>
     <string name="vo2max_method_nes">On-device · Nes 2011</string>
     <string name="vo2max_method_uth">On-device · Uth 2004</string>
     <string name="vo2max_method_jackson">On-device · Jackson 1990</string>
@@ -2363,7 +2363,7 @@
     <string name="today_ring_battery_percent">Ring battery %1$d percent</string>
     <string name="today_score_solid">SOLID</string>
     <string name="today_charge_carried">Charge · %1$s</string>
-    <string name="today_recovery_carried">Recovery · %1$s</string>
+    <string name="today_recovery_carried">Charge · %1$s</string>
     <string name="sleep_carried_metric_caption">Carried · %1$s</string>
     <string name="today_show_fewer_metrics">Show fewer</string>
     <string name="today_show_all_metrics">Show all metrics (%1$d)</string>
@@ -2416,7 +2416,7 @@
     <string name="today_metric_respiratory">Respiratory</string>
     <string name="today_metric_steps">Steps</string>
     <string name="today_metric_weight">Weight</string>
-    <string name="today_metric_calories">Calories</string>
+    <string name="today_metric_calories">Calories burned</string>
     <string name="today_readiness_title">Readiness</string>
     <string name="today_readiness_wear_for_nights">Wear the strap for a few nights and your readiness read will appear here.</string>
     <string name="today_readiness_signal_hrv">HRV</string>

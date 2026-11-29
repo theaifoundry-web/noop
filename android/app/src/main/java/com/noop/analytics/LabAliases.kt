@@ -48,7 +48,41 @@ object LabAliases {
                 return if (unit.contains("%")) "lymphocyte_pct" else if (unit.isNotBlank()) "lymphocytes_abs" else "lymphocyte_pct"
             }
         }
+        // Last resort: word-based matching for the nine Blood Age markers, so names like
+        // "Fasting Blood Sugar (FBS)", "Glucose - Fasting, Plasma" or "Albumin, Serum (BCG)" still count.
+        for (cand in listOf(snake(name), snake(rawKey.removePrefix("custom:")))) {
+            if (cand.isEmpty()) continue
+            fuzzy(cand, unit)?.let { return it }
+        }
         return null
+    }
+
+    /**
+     * Word-based fallback for the Blood Age markers only. Anything that names a ratio, a urine test or a
+     * related-but-different marker is excluded, so "Albumin/Globulin ratio", "Urine microalbumin",
+     * "Creatinine clearance", "Post-prandial glucose" and "RDW-SD" never pass for the real thing.
+     */
+    internal fun fuzzy(cand: String, unit: String): String? {
+        val words = cand.split('_').filter { it.isNotEmpty() }.toSet()
+        fun has(vararg w: String) = w.any { it in words }
+        val excluded = has("ratio", "urine", "urinary", "micro", "microalbumin", "globulin", "clearance", "egfr", "bun",
+            "post", "pp", "ppbs", "random", "rbs", "prandial", "hba1c", "a1c", "average", "estimated", "sd", "ag")
+        if (excluded) return null
+        return when {
+            has("albumin") -> "albumin"
+            has("creatinine") -> "creatinine"
+            has("alkaline") && words.any { it.startsWith("phosph") } -> "alp"
+            (has("glucose", "sugar")) && has("fasting", "fbs", "fpg", "f") -> "fasting_glucose"
+            has("fbs", "fpg") -> "fasting_glucose"
+            has("crp", "hscrp") || (has("reactive") && has("protein")) -> "crp"
+            has("mcv") || (has("corpuscular", "cell") && has("volume") && has("mean")) -> "mcv"
+            has("rdw") || (has("distribution") && has("width")) -> if (unit.lowercase(Locale.US).contains("fl")) null else "rdw"
+            has("lymphocyte", "lymphocytes") ->
+                if (has("absolute", "abs", "count") || (unit.isNotBlank() && !unit.contains("%"))) "lymphocytes_abs" else "lymphocyte_pct"
+            has("wbc", "tlc") || (has("leucocyte", "leukocyte", "leucocytes", "leukocytes") && !has("differential")) ||
+                (has("white") && has("cell", "cells")) -> "wbc"
+            else -> null
+        }
     }
 
     private fun refine(key: String, unit: String): String =

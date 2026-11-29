@@ -510,6 +510,8 @@ fun TodayScreen(
     // Editable Key-Metrics layout (#251), an ordered list of the enabled tiles, persisted display-only.
     // SharedPreferences isn't reactive, so it's mirrored into local state and re-read when the editor saves.
     var showMetricsEditor by remember { mutableStateOf(false) }
+    // Fork: one-time tidy of saved layouts so Today stops repeating the same numbers (runs before any read).
+    remember { ForkLayoutTidy.runOnce(context); true }
     var enabledKeyMetrics by remember { mutableStateOf(KeyMetricPrefs.enabled(context)) }
     // Detailed Key-Metrics tiles (squarer + trend graph), set from the same editor, plus the chosen
     // trend window (1 week / 2 weeks / 1 month) the detailed graphs cover.
@@ -1942,7 +1944,7 @@ fun TodayScreen(
                         // arranged order. Each is the SAME card its home tab renders (a mirror).
                         // Fork: the light / UV window, moved here from Nutrition.
                         TodaySection.LIGHT_WINDOW -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            LightWindowTab(viewModel)
+                            LightWindowTab(viewModel, compact = true)
                         }
                         TodaySection.ADDED_CARDS -> HostedCardsSection(
                             effortScale = effortScale,
@@ -7325,7 +7327,7 @@ private fun WorkoutGlyph(icon: ImageVector, modifier: Modifier = Modifier) {
 // MARK: - Today footer sections
 
 @Composable
-internal fun TodayWorkoutsSection(workouts: List<WorkoutRow>, onSelect: (WorkoutRow) -> Unit) {
+internal fun TodayWorkoutsSection(workouts: List<WorkoutRow>, onSelect: (WorkoutRow) -> Unit, onWorkoutsTab: Boolean = false) {
     // Single column, newest first: the 2x2 grid truncated durations on narrow phones and read as
     // unrelated stat tiles rather than a chronological feed. Full-width tiles have room for the
     // kcal chip, so the #332 compactDelta workaround is no longer needed here.
@@ -7334,7 +7336,13 @@ internal fun TodayWorkoutsSection(workouts: List<WorkoutRow>, onSelect: (Workout
 
     // "Latest Workouts", not "Last": "Last" read as "final". Mirrored on iOS (TodayView). Lives in
     // strings.xml (values + values-de) so the header is localizable like the nav labels.
-    SectionHeader(stringResource(R.string.today_latest_workouts), overline = uiString(R.string.today_workouts_activity), trailing = uiString(R.string.today_workouts_14_days))
+    // Fork: on the Workouts tab this is simply the newest four sessions (it was never cut to 14 days), so it
+    // says so instead of claiming a window it doesn't apply. The full list is further down that screen.
+    SectionHeader(
+        stringResource(R.string.today_latest_workouts),
+        overline = uiString(R.string.today_workouts_activity),
+        trailing = if (onWorkoutsTab) "Newest ${feed.size}" else uiString(R.string.today_workouts_14_days),
+    )
     // #1694: the feed was read-only, so the only way to a session's detail was More > Workouts. The
     // tap opens the SAME read-only WorkoutDetailSheet the Workouts list uses — nothing there can edit
     // or delete, so a tap from Today carries no risk that list does not already carry.

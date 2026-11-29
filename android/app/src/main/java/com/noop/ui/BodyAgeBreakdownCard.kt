@@ -64,8 +64,15 @@ internal fun BodyAgeBreakdownCard(contributions: List<VitalityEngine.Contributio
                     style = NoopType.subhead, color = Palette.textSecondary)
             } else {
                 val miss = extras?.phenoMissing ?: com.noop.analytics.PhenoAge.REQUIRED
-                Text("Add a blood test with ${miss.joinToString(", ") { MarkerCatalog.definition(it)?.displayName ?: it }} " +
-                    "in the Lab Book to include your blood age.", style = NoopType.caption, color = Palette.textTertiary)
+                // Fork: an empty "missing" list means every marker is there but the panel didn't compute (more
+                // than 3 months apart, or a value out of range after unit conversion). Say that, not "add  ...".
+                Text(
+                    if (miss.isEmpty()) "Blood age isn't counted yet: your nine blood markers are more than 3 months apart, or one " +
+                        "value looks out of range (usually a unit mix-up). Check them in the Lab Book."
+                    else "Blood age isn't counted yet. Still needed from one blood test: " +
+                        "${miss.joinToString(", ") { MarkerCatalog.definition(it)?.displayName ?: it }}.",
+                    style = NoopType.caption, color = Palette.textTertiary,
+                )
             }
             Text("Live: a new blood test or scale report counts straight away. A wellness estimate from published risk studies, not a medical age.", style = NoopType.caption, color = Palette.textTertiary)
         }

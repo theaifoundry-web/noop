@@ -300,7 +300,7 @@ fun WorkoutsScreen(vm: AppViewModel) {
         // Fork: the Latest Workouts feed moved here from Today.
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TodayWorkoutsSection(allRows, onSelect = { latestDetail = it })
+                TodayWorkoutsSection(allRows, onSelect = { latestDetail = it }, onWorkoutsTab = true)
             }
         }
 

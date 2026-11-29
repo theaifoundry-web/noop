@@ -778,7 +778,7 @@ private fun FitnessAgeSection(vm: AppViewModel, days: List<DailyMetric>, profile
  *  IntelligenceEngine from the mortality-hazard model and read from metricSeries. A wellness trend
  *  from your habits — NOT a clinical biological age. Recomputes the live best/worst factor for the why. */
 @Composable
-internal fun VitalitySection(vm: AppViewModel, days: List<DailyMetric>, profile: ProfileStore) {
+internal fun VitalitySection(vm: AppViewModel, days: List<DailyMetric>, profile: ProfileStore, showHeader: Boolean = true) {
     // Fork: one Fitness Age everywhere, computed live (see FitnessAgeLive). The stored weekly value is the
     // fallback only while the live inputs are too thin (fewer than 3 factors).
     var state by remember { mutableStateOf<FitnessAgeLive.State?>(null) }
@@ -795,7 +795,7 @@ internal fun VitalitySection(vm: AppViewModel, days: List<DailyMetric>, profile:
     val contributions = s?.contributions.orEmpty()
     if (v != null && ba != null) {
         Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
-            SectionHeader("Fitness Age", overline = "Live", trailing = "± 5 yr")
+            if (showHeader) SectionHeader("Fitness Age", overline = "Live", trailing = "± 5 yr")
             VitalityHero(vitality = v, bodyAge = ba, chronoAge = profile.age, contributions = contributions)
             s?.vo2max?.let { vo2 ->
                 val exp = s.expectedVo2max
@@ -838,35 +838,34 @@ private fun VitalityHero(
     // The frosted liquid hero-card wrapper floats the vessel + white count-up over the sky (the pilot).
     LiquidHeroCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Fork: Fitness Age is the headline (it's the number Today shows and the one asked about); the
+            // 0-100 Vitality score from the same model sits beside it as the secondary read.
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Overline("Vitality")
-                    // The Vitality 0–100 rides a filling LiquidVessel on the charge world, the count-up
-                    // number rolled up over it (white, tabular) — the Today HeroScoreVessel idiom. Same
-                    // value + fraction (vitality / 100) as the bare headline this replaced.
-                    HealthHeroVessel(
-                        fraction = vitality / 100.0,
-                        value = vitality,
-                        tint = Palette.chargeColor,
-                        diameter = 96.dp,
-                    )
-                    Text(uiString(R.string.l10n_health_screen_out_of_100_da0953a8), style = NoopType.footnote, color = Palette.textTertiary)
-                }
-                Column(horizontalAlignment = Alignment.End) {
                     Overline("Fitness Age")
                     CountUpText(
                         value = bodyAge,
                         format = { it.roundToInt().toString() },
-                        style = NoopType.number(34f),
+                        style = NoopType.number(56f),
                         color = Palette.textPrimary,
                     )
                     Text(
-                        if (delta == 0) "about your age"
-                        else "${kotlin.math.abs(delta)} ${yearWord(delta)} ${if (younger) "younger" else "older"}",
-                        style = NoopType.footnote,
+                        if (delta == 0) "About your age ($chronoAge)"
+                        else "${kotlin.math.abs(delta)} ${yearWord(delta)} ${if (younger) "younger" else "older"} than your age ($chronoAge)",
+                        style = NoopType.subhead,
                         color = if (delta == 0) Palette.textSecondary
                         else if (younger) Palette.statusPositive else Palette.statusWarning,
                     )
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Overline("Vitality")
+                    HealthHeroVessel(
+                        fraction = vitality / 100.0,
+                        value = vitality,
+                        tint = Palette.chargeColor,
+                        diameter = 72.dp,
+                    )
+                    Text(uiString(R.string.l10n_health_screen_out_of_100_da0953a8), style = NoopType.footnote, color = Palette.textTertiary)
                 }
             }
             if (best != null && best.lnHazard < 0) {
@@ -1917,7 +1916,7 @@ private fun FitnessAgeDetailScreen(vm: AppViewModel) {
         topBackground = screenBackdropSlot(showDayCycleBackground, skyBehindCards),
         fullBleedBackground = screenBackdropFullBleed(showDayCycleBackground, skyBehindCards),
     ) {
-        VitalitySection(vm = vm, days = days, profile = profile)
+        VitalitySection(vm = vm, days = days, profile = profile, showHeader = false)
     }
 }
 

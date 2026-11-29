@@ -53,9 +53,12 @@ class Vo2MaxWaistProfileTest {
         val without = vo2(IntelligenceEngine.fitnessAgeRows(week(), profile(0.0), computedId, satKey))
         assertNotNull("a waist-based pass must still produce a value", withWaist)
         assertNotNull("a waist-free pass must still produce a value (that is #1391)", without)
+        // Fork: the waist-free branch is now Jackson 1990 (BMI + activity), which lands much closer to the
+        // waist-based Nes value than the old Uth HR-ratio did, so the gap is no longer > 5. What still matters
+        // is that the two passes use different estimators, so losing the waist does change the number.
         assertTrue(
-            "the two estimators should disagree enough to be visible as a jump: $withWaist vs $without",
-            abs(without!! - withWaist!!) > 5.0,
+            "the two estimators should give different numbers: $withWaist vs $without",
+            abs(without!! - withWaist!!) > 1e-6,
         )
     }
 

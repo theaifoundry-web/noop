@@ -131,32 +131,93 @@ object FastingPlan {
 
     enum class SlotState { EATEN, NOW, UPCOMING, MISSED }
 
-    data class SlotStatus(val slot: Slot, val state: SlotState, val eatenAt: Long?, val startEpoch: Long, val endEpoch: Long)
+    data class SlotStatus(
+        val slot: Slot,
+        val state: SlotState,
+        val eatenAt: Long?,
+        val startEpoch: Long,
+        val endEpoch: Long,
+        /** Fork: eaten, but outside the slot's window (plus slack). The plan is a guide, not a rule. */
+        val offWindow: Boolean = false,
+    )
+
+    /** Fork: one logged food that breaks a fast. [snack] when it was logged as a snack. */
+    data class Eaten(val ts: Long, val snack: Boolean = false)
+
+    /** Fork: today's slots, plus the times of eating occasions that had no slot left. */
+    data class DayMatch(val statuses: List<SlotStatus>, val extras: List<Long>)
+
+    /** Food logged within this many minutes of the previous bite is the same eating occasion. */
+    const val OCCASION_GAP_MIN = 30
 
     /**
-     * Today's slots against what was eaten. Each meal is matched to the slot whose window (with a little
-     * slack either side) holds it, nearest middle first, and is used at most once.
+     * Fork: group logged food into eating occasions (bites within [OCCASION_GAP_MIN] of each other).
+     * An occasion is a snack only when everything in it was logged as a snack; its time is its first bite.
      */
-    fun slotStatuses(slots: List<Slot>, day: LocalDate, zone: ZoneId, mealTimes: List<Long>, nowSec: Long): List<SlotStatus> {
+    fun occasions(eaten: List<Eaten>): List<Eaten> {
+        val out = ArrayList<Eaten>()
+        var startTs = 0L
+        var lastTs = 0L
+        var allSnack = true
+        var open = false
+        for (e in eaten.sortedBy { it.ts }) {
+            if (open && e.ts - lastTs <= OCCASION_GAP_MIN * 60L) {
+                lastTs = e.ts
+                allSnack = allSnack && e.snack
+                continue
+            }
+            if (open) out += Eaten(startTs, allSnack)
+            startTs = e.ts; lastTs = e.ts; allSnack = e.snack; open = true
+        }
+        if (open) out += Eaten(startTs, allSnack)
+        return out
+    }
+
+    /**
+     * Fork: today's slots against what was actually eaten, by ORDER rather than by clock. The first meal of
+     * the day is breakfast whatever time it was; each later meal takes the nearest main slot still after the
+     * last one filled; an occasion logged as a snack fills the snack slot. Matching by window (the old way) labelled a late breakfast "Lunch" and
+     * left anything eaten between windows out of the plan entirely. Occasions with no slot left are
+     * returned as [DayMatch.extras] so nothing eaten disappears.
+     */
+    fun matchDay(slots: List<Slot>, day: LocalDate, zone: ZoneId, eaten: List<Eaten>, nowSec: Long): DayMatch {
         val midnight = day.atStartOfDay(zone).toEpochSecond()
-        val used = HashSet<Long>()
-        return slots.map { s ->
+        val assigned = arrayOfNulls<Long>(slots.size)
+        val extras = ArrayList<Long>()
+        var lastMain = -1
+        for (occ in occasions(eaten)) {
+            val minute = ((occ.ts - midnight) / 60L).toInt()
+            fun nearest(c: List<Int>) = c.minByOrNull { kotlin.math.abs(slots[it].midMin - minute) }
+            val idx = when {
+                occ.snack -> nearest(slots.indices.filter { slots[it].snack && assigned[it] == null })
+                // The meal that breaks the fast is breakfast, whatever the clock says.
+                lastMain < 0 -> slots.indices.firstOrNull { !slots[it].snack && assigned[it] == null }
+                // After that, the nearest main meal still to come, so a skipped lunch leaves dinner as dinner.
+                else -> nearest(slots.indices.filter { it > lastMain && !slots[it].snack && assigned[it] == null })
+            }
+            if (idx == null) { extras += occ.ts; continue }
+            assigned[idx] = occ.ts
+            if (!occ.snack) lastMain = idx
+        }
+        val statuses = slots.mapIndexed { i, s ->
             val start = midnight + s.startMin * 60L
             val end = midnight + s.endMin * 60L
-            val mid = midnight + s.midMin * 60L
-            val hit = mealTimes
-                .filter { it !in used && it >= start - MATCH_EARLY_MIN * 60L && it <= end + MATCH_LATE_MIN * 60L }
-                .minByOrNull { kotlin.math.abs(it - mid) }
-            if (hit != null) used += hit
+            val hit = assigned[i]
             val state = when {
                 hit != null -> SlotState.EATEN
                 nowSec in start..end -> SlotState.NOW
                 nowSec < start -> SlotState.UPCOMING
                 else -> SlotState.MISSED
             }
-            SlotStatus(s, state, hit, start, end)
+            val off = hit != null && (hit < start - MATCH_EARLY_MIN * 60L || hit > end + MATCH_LATE_MIN * 60L)
+            SlotStatus(s, state, hit, start, end, off)
         }
+        return DayMatch(statuses, extras)
     }
+
+    /** Today's slots against what was eaten, with every bite treated as a meal. See [matchDay]. */
+    fun slotStatuses(slots: List<Slot>, day: LocalDate, zone: ZoneId, mealTimes: List<Long>, nowSec: Long): List<SlotStatus> =
+        matchDay(slots, day, zone, mealTimes.map { Eaten(it) }, nowSec).statuses
 
     enum class Phase { FASTING, EATING_WINDOW, NO_DATA }
 

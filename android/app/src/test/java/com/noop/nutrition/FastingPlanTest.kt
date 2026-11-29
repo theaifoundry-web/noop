@@ -57,6 +57,45 @@ class FastingPlanTest {
         assertEquals(FastingPlan.SlotState.UPCOMING, st[3].state)
     }
 
+    @Test fun lateFirstMealIsBreakfastNotLunch() {
+        // 12 h plan from 08:00: breakfast 08:00, lunch ~12:18, snack ~16:09, dinner 19:00.
+        val slots = FastingPlan.defaultSlots(8 * 60, 12)
+        val eaten = listOf(FastingPlan.Eaten(at(d1, 12, 9)), FastingPlan.Eaten(at(d1, 12, 25)), FastingPlan.Eaten(at(d1, 18, 22)))
+        val m = FastingPlan.matchDay(slots, d1, zone, eaten, at(d1, 21))
+        assertEquals(at(d1, 12, 9), m.statuses[0].eatenAt) // breakfast, even at noon
+        assertTrue(m.statuses[0].offWindow)
+        assertEquals(FastingPlan.SlotState.MISSED, m.statuses[1].state) // 12:25 is the same sitting
+        assertEquals(at(d1, 18, 22), m.statuses[3].eatenAt) // nearer dinner than lunch
+        assertTrue(m.statuses[3].offWindow)
+        assertTrue(m.extras.isEmpty())
+    }
+
+    @Test fun snacksFillTheSnackSlotAndExtrasAreKept() {
+        val slots = FastingPlan.defaultSlots(8 * 60, 12)
+        val eaten = listOf(
+            FastingPlan.Eaten(at(d1, 8, 10)),
+            FastingPlan.Eaten(at(d1, 10, 0), snack = true),
+            FastingPlan.Eaten(at(d1, 12, 40)),
+            FastingPlan.Eaten(at(d1, 19, 15)),
+            FastingPlan.Eaten(at(d1, 21, 0)),
+        )
+        val m = FastingPlan.matchDay(slots, d1, zone, eaten, at(d1, 22))
+        assertEquals(listOf(at(d1, 8, 10), at(d1, 12, 40), at(d1, 10, 0), at(d1, 19, 15)), m.statuses.map { it.eatenAt })
+        assertEquals(listOf(false, false, true, false), m.statuses.map { it.offWindow })
+        assertEquals(listOf(at(d1, 21, 0)), m.extras)
+    }
+
+    @Test fun occasionsGroupBitesWithinHalfAnHour() {
+        val o = FastingPlan.occasions(listOf(
+            FastingPlan.Eaten(at(d1, 9, 0), snack = true),
+            FastingPlan.Eaten(at(d1, 9, 20)),
+            FastingPlan.Eaten(at(d1, 15, 0), snack = true),
+            FastingPlan.Eaten(at(d1, 15, 31), snack = true),
+        ))
+        assertEquals(listOf(at(d1, 9), at(d1, 15), at(d1, 15, 31)), o.map { it.ts })
+        assertEquals(listOf(false, true, true), o.map { it.snack })
+    }
+
     @Test fun statusPhases() {
         val slots = FastingPlan.defaultSlots(8 * 60, 12)
         val last = at(d1, 20)

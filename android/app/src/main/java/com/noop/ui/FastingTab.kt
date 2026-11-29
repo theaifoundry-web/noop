@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Warning
@@ -41,14 +40,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.noop.nutrition.FastingPlan
 import com.noop.nutrition.FastingStore
 import com.noop.nutrition.NutritionStore
 import java.time.LocalDate
-import java.time.LocalTime
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -67,6 +64,7 @@ internal fun FastingTab() {
     val today = LocalDate.now(zone)
 
     var meals by remember { mutableStateOf<List<Long>>(emptyList()) }
+    var todayEaten by remember { mutableStateOf<List<FastingPlan.Eaten>>(emptyList()) }
     var rangeDays by remember { mutableStateOf(14) }
     var editSlot by remember { mutableStateOf<FastingPlan.Slot?>(null) }
     var customTarget by remember { mutableStateOf(false) }
@@ -74,6 +72,7 @@ internal fun FastingTab() {
 
     LaunchedEffect(changes, tick) {
         meals = runCatching { FastingStore.mealTimes(context, today.minusDays(400), today) }.getOrDefault(emptyList())
+        todayEaten = runCatching { FastingStore.eatenOn(context, today) }.getOrDefault(emptyList())
     }
 
     val history = remember(changes) { FastingStore.history(context) }
@@ -84,8 +83,8 @@ internal fun FastingTab() {
     val now = remember(tick, changes) { System.currentTimeMillis() / 1000L }
     val lastMeal = meals.lastOrNull { it <= now }
     val status = FastingPlan.status(now, lastMeal, target, slots, today, zone)
-    val todayMeals = meals.filter { NutritionStore.dayKey(it) == today.toString() }
-    val slotStatus = FastingPlan.slotStatuses(slots, today, zone, todayMeals, now)
+    val dayMatch = FastingPlan.matchDay(slots, today, zone, todayEaten, now)
+    val slotStatus = dayMatch.statuses
 
     // ---- hero
     NoopCard(padding = 20.dp) {
@@ -134,11 +133,15 @@ internal fun FastingTab() {
                 }
             }
             Text(
-                "Eat any time inside each window. Eating window ${slots.first().startMin.toClock()}–${slots.last().endMin.toClock()}, " +
-                    "then fast ${target} h. Tap a meal to change its window.",
+                "Eating window ${slots.first().startMin.toClock()}–${slots.last().endMin.toClock()}, then fast ${target} h. " +
+                    "Meals count in the order you eat them, so your first meal is breakfast even when it's late. Tap a meal to change its window.",
                 style = NoopType.caption, color = Palette.textTertiary,
             )
             slotStatus.forEach { st -> SlotRow(st) { editSlot = st.slot } }
+            if (dayMatch.extras.isNotEmpty()) {
+                Text("Also ate at ${dayMatch.extras.joinToString(", ") { clockOf(it) }}.",
+                    style = NoopType.caption, color = Palette.textSecondary)
+            }
             val gap = FastingPlan.longestGapMinutes(slots)
             Text("Longest gap between eating times: ${gap / 60} h ${gap % 60} min.", style = NoopType.caption, color = Palette.textTertiary)
         }
@@ -287,7 +290,8 @@ private fun SlotRow(st: FastingPlan.SlotStatus, onClick: () -> Unit) {
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(st.slot.label, style = NoopType.body, color = Palette.textPrimary)
-            Text("${st.slot.startMin.toClock()}–${st.slot.endMin.toClock()}" + if (st.slot.snack) " · small" else "",
+            Text("${st.slot.startMin.toClock()}–${st.slot.endMin.toClock()}" + (if (st.slot.snack) " · small" else "") +
+                (if (st.offWindow) " · eaten outside this window" else ""),
                 style = NoopType.caption, color = Palette.textSecondary)
         }
         StatusChip(label, col)
@@ -334,23 +338,37 @@ private fun FastHistoryChart(from: LocalDate, to: LocalDate, fasts: List<Fasting
     }
 }
 
-private fun parseClockOrNull(s: String): Int? =
-    runCatching { LocalTime.parse(s.trim().padStart(5, '0')) }.getOrNull()?.let { it.hour * 60 + it.minute }
+/**
+ * Fork: a time field that opens the system clock picker (24 h) when tapped. The old text field used the
+ * number keyboard, which on many phones has no ':' key, so a time like 08:30 could not be typed.
+ */
+@Composable
+private fun ClockPickerField(label: String, minute: Int, isError: Boolean, modifier: Modifier = Modifier, onPick: (Int) -> Unit) {
+    val context = LocalContext.current
+    Box(modifier) {
+        OutlinedTextField(minute.toClock(), {}, readOnly = true, singleLine = true, isError = isError,
+            label = { Text(label) }, modifier = Modifier.fillMaxWidth())
+        Box(
+            Modifier.matchParentSize().clip(RoundedCornerShape(4.dp)).clickable {
+                android.app.TimePickerDialog(context, { _, h, m -> onPick(h * 60 + m) }, (minute / 60) % 24, minute % 60, true).show()
+            },
+        )
+    }
+}
 
 @Composable
 private fun TimeEntryDialog(title: String, message: String, initial: Int, onDismiss: () -> Unit, onConfirm: (Int) -> Unit) {
-    var text by remember { mutableStateOf(initial.toClock()) }
-    val m = parseClockOrNull(text)
-    val ok = m != null && m in 4 * 60..12 * 60
+    var picked by remember { mutableStateOf(initial) }
+    val m: Int? = picked
+    val ok = picked in 4 * 60..12 * 60
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = Palette.surfaceRaised,
         title = { Text(title, style = NoopType.headline, color = Palette.textPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(message, style = NoopType.subhead, color = Palette.textSecondary)
-                OutlinedTextField(text, { s -> text = s.filter { it.isDigit() || it == ':' }.take(5) }, singleLine = true,
-                    label = { Text("HH:MM") }, isError = !ok,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                ClockPickerField("Time", picked, isError = !ok, modifier = Modifier.fillMaxWidth()) { picked = it }
+                if (!ok) Text("Pick a time between 04:00 and 12:00.", style = NoopType.caption, color = Palette.statusWarning)
             }
         },
         confirmButton = { TextButton(enabled = ok, onClick = { m?.let(onConfirm) }) { Text("Save", color = if (ok) Palette.accent else Palette.textTertiary) } },
@@ -361,12 +379,11 @@ private fun TimeEntryDialog(title: String, message: String, initial: Int, onDism
 @Composable
 private fun SlotEditDialog(slot: FastingPlan.Slot, onDismiss: () -> Unit, onSave: (FastingPlan.Slot) -> Unit) {
     var label by remember { mutableStateOf(slot.label) }
-    var start by remember { mutableStateOf(slot.startMin.toClock()) }
-    var end by remember { mutableStateOf(slot.endMin.toClock()) }
-    val s = parseClockOrNull(start)
-    var e = parseClockOrNull(end)
+    var start by remember { mutableStateOf(slot.startMin % 1440) }
+    var end by remember { mutableStateOf(slot.endMin % 1440) }
+    val s: Int? = start
     // An end earlier than the start means the window runs past midnight.
-    if (s != null && e != null && e <= s) e += 1440
+    val e: Int? = if (end <= start) end + 1440 else end
     val ok = s != null && e != null && e - s in 15..240 && label.isNotBlank()
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = Palette.surfaceRaised,
@@ -375,12 +392,8 @@ private fun SlotEditDialog(slot: FastingPlan.Slot, onDismiss: () -> Unit, onSave
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(label, { label = it.take(24) }, singleLine = true, label = { Text("Name") })
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(start, { v -> start = v.filter { it.isDigit() || it == ':' }.take(5) }, singleLine = true,
-                        label = { Text("From") }, isError = s == null, modifier = Modifier.weight(1f),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                    OutlinedTextField(end, { v -> end = v.filter { it.isDigit() || it == ':' }.take(5) }, singleLine = true,
-                        label = { Text("To") }, isError = !ok, modifier = Modifier.weight(1f),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    ClockPickerField("From", start, isError = false, modifier = Modifier.weight(1f)) { start = it }
+                    ClockPickerField("To", end, isError = !ok, modifier = Modifier.weight(1f)) { end = it }
                 }
                 Text("A window between 15 minutes and 4 hours. Windows that overlap are moved apart.",
                     style = NoopType.caption, color = Palette.textTertiary)

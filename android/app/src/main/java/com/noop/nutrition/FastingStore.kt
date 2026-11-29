@@ -90,6 +90,13 @@ object FastingStore {
 
     // ---- meals from the food log
 
+    /** Fork: logged food that breaks a fast on [day], with whether it was logged as a snack. */
+    suspend fun eatenOn(ctx: Context, day: LocalDate): List<FastingPlan.Eaten> =
+        NutritionStore.foodBetween(ctx, day.toString(), day.toString())
+            .filter { it.kcal >= FastingPlan.BREAKS_FAST_KCAL }
+            .map { FastingPlan.Eaten(it.ts, it.meal == Meal.SNACK) }
+            .sortedBy { it.ts }
+
     /** Epoch seconds of logged food that breaks a fast, from [from] to [to] inclusive. */
     suspend fun mealTimes(ctx: Context, from: LocalDate, to: LocalDate): List<Long> =
         NutritionStore.foodBetween(ctx, from.toString(), to.toString())

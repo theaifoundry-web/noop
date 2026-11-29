@@ -152,7 +152,7 @@ internal fun BodyCompositionCard(markers: List<LabMarkerRow>) {
     }
 }
 
-/** Fork: blood age (PhenoAge) from the latest full panel, or what's missing to get one. */
+/** Fork: blood age (PhenoAge) from the markers the latest test had, or what it needs to get one. */
 @Composable
 internal fun BloodAgeCard(markers: List<LabMarkerRow>, ageYears: Int, heightCm: Double?, sex: String) {
     val now = System.currentTimeMillis() / 1000L
@@ -176,20 +176,15 @@ internal fun BloodAgeCard(markers: List<LabMarkerRow>, ageYears: Int, heightCm: 
                     }, style = NoopType.subhead, color = if (diff <= 0) Palette.statusPositive else Palette.statusWarning,
                         modifier = Modifier.padding(bottom = 6.dp))
                 }
-                Text("From your blood test of ${x.bloodTakenAt?.let { dateLabel(it) } ?: "—"}. Phenotypic Age (Levine 2018) combines nine routine " +
-                    "markers into the age at which an average person has the same risk profile. Each year above your age carried about 9% " +
-                    "higher mortality in the original study. It counts in your Fitness Age at 60% (some overlap with what the band measures) and " +
-                    "fades out between 6 and 18 months after the test.", style = NoopType.caption, color = Palette.textTertiary)
-            } else if (x.phenoMissing.isEmpty()) {
-                Text("All nine markers are there, but they're more than 3 months apart, or one value looks out of range " +
-                    "(usually a unit mix-up). Open the markers below and check the units.",
-                    style = NoopType.subhead, color = Palette.textSecondary)
-            } else {
-                Text("Found ${9 - x.phenoMissing.size} of the 9 markers. Still needed from one blood test (within 3 months of each other): " +
-                    x.phenoMissing.joinToString(", ") { MarkerCatalog.definition(it)?.displayName ?: it } + ".",
-                    style = NoopType.subhead, color = Palette.textSecondary)
-                Text("Ask for a full blood count, CRP, albumin, ALP, creatinine and fasting glucose. Your other blood values are saved and charted either way.",
+                Text("From your blood test of ${x.bloodTakenAt?.let { dateLabel(it) } ?: "—"}. Phenotypic Age (Levine 2018) turns routine " +
+                    "blood markers into the age at which an average person has the same risk profile. Markers a test leaves out count as average.",
                     style = NoopType.caption, color = Palette.textTertiary)
+                Text(bloodWeightLine(x, ageYears), style = NoopType.caption, color = Palette.textSecondary)
+                bloodGapsLine(x)?.let { Text(it, style = NoopType.caption, color = Palette.textTertiary) }
+            } else {
+                Text("Not enough to work out a blood age yet. Your blood values are saved and charted either way.",
+                    style = NoopType.subhead, color = Palette.textSecondary)
+                bloodGapsLine(x)?.let { Text(it, style = NoopType.caption, color = Palette.textTertiary) }
             }
         }
     }

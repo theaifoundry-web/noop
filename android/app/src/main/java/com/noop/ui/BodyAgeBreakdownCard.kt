@@ -57,23 +57,8 @@ internal fun BodyAgeBreakdownCard(contributions: List<VitalityEngine.Contributio
             val rag = when (status) { 0 -> Rag.GREEN; 1 -> Rag.AMBER; else -> Rag.RED }
             val last = extras?.lastScaleAt
             RagTag(rag, if (last == null) "No smart-scale report yet" else "Smart scale: last report ${daysAgo(last, now)}")
-            val pheno = extras?.phenoAge
-            if (pheno != null) {
-                Text("Blood age (PhenoAge) ${pheno.roundToInt()} vs your age $chronoAge" +
-                    ((extras?.bloodRecency ?: 1.0).takeIf { it < 0.999 }?.let { ", counting at ${(it * 100).roundToInt()}% because the test is getting old" } ?: "") + ".",
-                    style = NoopType.subhead, color = Palette.textSecondary)
-            } else {
-                val miss = extras?.phenoMissing ?: com.noop.analytics.PhenoAge.REQUIRED
-                // Fork: an empty "missing" list means every marker is there but the panel didn't compute (more
-                // than 3 months apart, or a value out of range after unit conversion). Say that, not "add  ...".
-                Text(
-                    if (miss.isEmpty()) "Blood age isn't counted yet: your nine blood markers are more than 3 months apart, or one " +
-                        "value looks out of range (usually a unit mix-up). Check them in the Lab Book."
-                    else "Blood age isn't counted yet. Still needed from one blood test: " +
-                        "${miss.joinToString(", ") { MarkerCatalog.definition(it)?.displayName ?: it }}.",
-                    style = NoopType.caption, color = Palette.textTertiary,
-                )
-            }
+            Text(bloodWeightLine(extras, chronoAge), style = NoopType.subhead, color = Palette.textSecondary)
+            bloodGapsLine(extras)?.let { Text(it, style = NoopType.caption, color = Palette.textTertiary) }
             Text("Live: a new blood test or scale report counts straight away. A wellness estimate from published risk studies, not a medical age.", style = NoopType.caption, color = Palette.textTertiary)
         }
     }
@@ -102,6 +87,47 @@ private fun factorNote(key: String, x: BodyExtras.Values?): String? = when (key)
         "Counts above ${BodyExtras.bodyFatReference(x?.female == true).roundToInt()}%." }
     "visceral_fat" -> x?.visceralFat?.let { "Visceral fat index ${it.roundToInt()}. Counts above 10." }
     "lean_mass" -> x?.ffmi?.let { "Lean mass index ${String.format(Locale.US, "%.1f", it)} kg/m². Counts below ${BodyExtras.ffmiReference(x?.female == true).roundToInt()}." }
-    "blood" -> x?.phenoAge?.let { "Blood age ${it.roundToInt()} from your latest blood panel." }
+    "blood" -> if (x?.phenoAge == null) null else "Blood age ${x.phenoAge.roundToInt()} from ${x.bloodUsed.size} of 9 markers. " +
+        "The % here is its share of the pull; the blood test itself counts for ${(x.bloodWeight * 100).roundToInt()}% of Fitness Age."
     else -> null
+}
+
+/** Fork: a blood marker's name, with the stand-in it came from ("Fasting glucose (from HbA1c)"). */
+internal fun bloodMarkerName(key: String, x: BodyExtras.Values?): String {
+    val name = MarkerCatalog.definition(key)?.displayName ?: key
+    val sub = x?.bloodSubstitutes?.get(key) ?: return name
+    return "$name (from ${MarkerCatalog.definition(sub)?.displayName ?: sub})"
+}
+
+/** Fork: how much the blood test counts in Fitness Age right now, and from which markers. */
+internal fun bloodWeightLine(x: BodyExtras.Values?, chronoAge: Int): String {
+    val p = x?.phenoAge
+    if (x == null || p == null || x.bloodWeight <= 0.0) {
+        return "No blood test is counted, so your band and scale factors carry 100% of your Fitness Age."
+    }
+    val pct = (x.bloodWeight * 100).roundToInt()
+    val full = (BodyExtras.BLOOD_SHARE * 100).roundToInt()
+    val why = buildList {
+        if (x.bloodCoverage < 0.995) add("the test had ${(x.bloodCoverage * 100).roundToInt()}% of the full panel")
+        if (x.bloodRecency < 0.995) add("the test is getting old")
+    }
+    return "Blood test: blood age ${p.roundToInt()} vs your age $chronoAge, from ${x.bloodUsed.size} of 9 markers " +
+        "(${x.bloodUsed.joinToString(", ") { bloodMarkerName(it, x) }}). It counts for $pct% of your Fitness Age" +
+        (if (why.isEmpty()) "" else " (up to $full% for a full, recent panel; lower because ${why.joinToString(" and ")})") +
+        ". Your band and scale factors carry the other ${100 - pct}%."
+}
+
+/** Fork: what was missing or skipped from the blood test, or null when nothing was. */
+internal fun bloodGapsLine(x: BodyExtras.Values?): String? {
+    val miss = x?.phenoMissing ?: com.noop.analytics.PhenoAge.REQUIRED
+    val bad = x?.bloodOutOfRange.orEmpty()
+    val parts = buildList {
+        if (x?.phenoAge == null && bad.isEmpty()) add("A blood age needs at least ${com.noop.analytics.PhenoAge.MIN_MARKERS} of these from one test: " +
+            com.noop.analytics.PhenoAge.REQUIRED.joinToString(", ") { MarkerCatalog.definition(it)?.displayName ?: it } +
+            ". HbA1c can stand in for fasting glucose, and eGFR for creatinine.")
+        else if (miss.isNotEmpty()) add("Not on this test, so counted as average: ${miss.joinToString(", ") { MarkerCatalog.definition(it)?.displayName ?: it }}.")
+        if (bad.isNotEmpty()) add("Skipped because the value looks out of range (usually a unit mix-up, check it in the Lab Book): " +
+            bad.joinToString(", ") { MarkerCatalog.definition(it)?.displayName ?: it } + ".")
+    }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" ")
 }

@@ -16,9 +16,14 @@ import kotlin.math.ln
  *   give a 1–59 index where up to about 10 is normal; we treat 5 index points as roughly one SD.
  * - Lean mass: low fat-free mass index (lean kg / height m²) under 17 men / 15 women (ESPEN malnutrition
  *   criteria) carries about 1.3× mortality in muscle-mass meta-analyses; scaled in over 3 points below.
- * - Blood (PhenoAge, Levine 2018): each year of PhenoAge above your age carries a 1.09 hazard ratio. Blood
- *   markers partly overlap what the band already sees (fitness, weight), so the term counts at 60%, and it
- *   fades out as the test gets old: full weight for 6 months, nothing after 18 months.
+ * - Blood (PhenoAge, Levine 2018): blood age is blended into Fitness Age at a fixed share instead of being
+ *   added as one more risk term. A fresh test with all nine markers counts for [BLOOD_SHARE] (25%) of the
+ *   result and the band and scale factors for the other 75%. Blood markers overlap a lot with what the band
+ *   already sees (fitness, weight, resting heart rate), so a larger share would count the same thing twice.
+ *   A test with only some markers counts for less, in proportion to how much of the panel it had
+ *   ([PhenoAge.INFO_WEIGHT]); missing markers count as average. HbA1c stands in for fasting glucose and eGFR
+ *   (below 90) for creatinine when those are not on the test. The share fades as the test gets old: full
+ *   for 6 months, nothing after 18 months. With no usable blood test the other factors carry 100%.
  *
  * Home bio-impedance scales are noisy (±3–5 points body fat), so scale values use the median of the
  * readings from the last 60 days, and readings older than that are ignored.
@@ -28,7 +33,8 @@ object BodyExtras {
     const val SCALE_WINDOW_DAYS = 60
     const val BLOOD_FULL_DAYS = 183
     const val BLOOD_ZERO_DAYS = 548
-    const val BLOOD_WEIGHT = 0.6
+    /** Share of Fitness Age a fresh, complete blood panel gets. */
+    const val BLOOD_SHARE = 0.25
     /** The nine PhenoAge markers must come from draws within this many days of each other. */
     const val PANEL_SPREAD_DAYS = 90
 
@@ -38,14 +44,27 @@ object BodyExtras {
         val leanMassKg: Double? = null,
         val heightCm: Double? = null,
         val female: Boolean = false,
-        /** PhenoAge in years and how much it still counts (0..1, from the test's age). */
+        /** Blood age in years (your age plus [bloodGapYears]) and how much it still counts (0..1, from the test's age). */
         val phenoAge: Double? = null,
         val bloodRecency: Double = 0.0,
         val bloodTakenAt: Long? = null,
-        /** PhenoAge markers we don't have yet (for the "add these to get a blood age" hint). */
+        /** PhenoAge markers not on the latest test (they count as average). */
         val phenoMissing: List<String> = PhenoAge.REQUIRED,
+        /** Blood age minus your age (negative = younger), from the markers the test had. */
+        val bloodGapYears: Double? = null,
+        /** Share of the full panel the test had, 0..1 (see [PhenoAge.INFO_WEIGHT]). */
+        val bloodCoverage: Double = 0.0,
+        /** Markers that went into the blood age, in [PhenoAge.REQUIRED] order. */
+        val bloodUsed: List<String> = emptyList(),
+        /** Stand-ins used: marker key to the test it came from ("fasting_glucose" to "hba1c"). */
+        val bloodSubstitutes: Map<String, String> = emptyMap(),
+        /** Markers on the test whose value looked out of range (likely a unit mix-up), so skipped. */
+        val bloodOutOfRange: List<String> = emptyList(),
         val lastScaleAt: Long? = null,
     ) {
+        /** Share of Fitness Age the blood test carries right now: [BLOOD_SHARE] × coverage × recency. */
+        val bloodWeight: Double get() = if (bloodGapYears == null) 0.0 else BLOOD_SHARE * bloodCoverage * bloodRecency
+
         val ffmi: Double? get() {
             val l = leanMassKg ?: return null; val h = heightCm ?: return null
             if (h <= 0) return null
@@ -70,11 +89,33 @@ object BodyExtras {
             val under = (ffmiReference(v.female) - f).coerceIn(0.0, 3.0)
             add(VitalityEngine.Contribution("lean_mass", "Lean mass (smart scale)", under / 3.0 * ln(1.3)))
         }
-        val p = v.phenoAge
-        if (p != null && v.bloodRecency > 0.0 && chronoAge > 0) {
-            val accel = (p - chronoAge).coerceIn(-15.0, 15.0)
-            add(VitalityEngine.Contribution("blood", "Blood markers (blood age)", accel * ln(PhenoAge.HR_PER_YEAR) * BLOOD_WEIGHT * v.bloodRecency))
-        }
+        // Blood is not a risk term here: VitalityEngine blends it in at [Values.bloodWeight].
+    }
+
+    /**
+     * Fork: HbA1c (mmol/mol, or % when the value or unit says so) as an equivalent fasting glucose, mmol/L.
+     * The line runs through the ADA diagnostic pairs, where HbA1c 5.7% and 6.5% sit at the same risk as
+     * fasting glucose 100 and 126 mg/dL. (The ADAG "average glucose" formula is not used: it includes
+     * after-meal glucose and would read a normal HbA1c as a high fasting value.)
+     */
+    fun glucoseFromHba1c(value: Double, unit: String): Double? {
+        val pct = if (unit.contains("%") || value < 20.0) value else value / 10.929 + 2.15
+        if (pct !in 4.0..15.0) return null
+        return ((32.5 * pct - 85.25) / 18.016).takeIf { it >= 2.0 }
+    }
+
+    /**
+     * Fork: creatinine (µmol/L) back-calculated from eGFR with the CKD-EPI 2021 equation. Only below 90,
+     * because labs usually print anything higher as ">90", which carries no number to work back from.
+     */
+    fun creatinineFromEgfr(egfr: Double, ageYears: Double, female: Boolean): Double? {
+        if (egfr !in 5.0..89.9 || ageYears <= 0) return null
+        val kappa = if (female) 0.7 else 0.9
+        val alpha = if (female) -0.241 else -0.302
+        val base = 142.0 * Math.pow(0.9938, ageYears) * (if (female) 1.012 else 1.0)
+        val r = egfr / base
+        val scrMgDl = if (r <= 1.0) kappa * Math.pow(r, -1.0 / 1.2) else kappa * Math.pow(r, 1.0 / alpha)
+        return scrMgDl * 88.42
     }
 
     /** 1.0 up to 6 months after the test, falling to 0 at 18 months. */
@@ -112,39 +153,50 @@ object BodyExtras {
             }
         }
 
-        // Blood: latest numeric value per PhenoAge marker, all within PANEL_SPREAD_DAYS of each other.
+        // Blood: the latest value per marker, from draws within PANEL_SPREAD_DAYS of the newest one, so an
+        // old test's leftovers don't mix with this month's. Whatever is there counts (see PhenoAge.partial).
+        val bloodKeys = PhenoAge.REQUIRED.toSet() + setOf("lymphocytes_abs", "hba1c", "egfr")
         val latest = HashMap<String, LabMarkerRow>()
         for (r in rows) {
-            if (r.value == null) continue
-            if (r.markerKey !in PhenoAge.REQUIRED && r.markerKey != "lymphocytes_abs") continue
+            if (r.value == null || r.markerKey !in bloodKeys || r.takenAt > nowSec + 86_400L) continue
             val cur = latest[r.markerKey]
             if (cur == null || r.takenAt > cur.takenAt) latest[r.markerKey] = r
         }
-        val missing = PhenoAge.missing(latest.keys)
-        var pheno: Double? = null
-        var recency = 0.0
-        var takenAt: Long? = null
-        if (missing.isEmpty()) {
-            val used = latest.values.toList()
-            val spread = (used.maxOf { it.takenAt } - used.minOf { it.takenAt }) / 86_400.0
-            if (spread <= PANEL_SPREAD_DAYS) {
-                val panel = PhenoAge.panelFrom(latest.mapValues { it.value.value!! })
-                pheno = panel?.let { PhenoAge.compute(it, ageYears) }
-                val oldest = used.minOf { it.takenAt }
-                takenAt = used.maxOf { it.takenAt }
-                recency = bloodRecency((nowSec - oldest) / 86_400.0)
-            }
+        val newest = latest.values.maxOfOrNull { it.takenAt }
+        if (newest != null) latest.values.removeAll { newest - it.takenAt > PANEL_SPREAD_DAYS * 86_400L }
+        val values = HashMap<String, Double>()
+        latest.forEach { (k, r) -> if (k != "hba1c" && k != "egfr") values[k] = r.value!! }
+        val subs = LinkedHashMap<String, String>()
+        if ("fasting_glucose" !in values) latest["hba1c"]?.let { r ->
+            glucoseFromHba1c(r.value!!, r.unit)?.let { values["fasting_glucose"] = it; subs["fasting_glucose"] = "hba1c" }
         }
+        if ("creatinine" !in values) latest["egfr"]?.let { r ->
+            creatinineFromEgfr(r.value!!, ageYears, female)?.let { values["creatinine"] = it; subs["creatinine"] = "egfr" }
+        }
+        val partial = PhenoAge.partial(values, ageYears)
+        val usedRows = latest.filterKeys { k ->
+            partial != null && (k in partial.used || (k == "lymphocytes_abs" && "lymphocyte_pct" in partial.used) ||
+                subs.entries.any { it.value == k && it.key in partial.used })
+        }.values
+        val takenAt = usedRows.maxOfOrNull { it.takenAt }
+        val recency = usedRows.minOfOrNull { it.takenAt }?.let { bloodRecency((nowSec - it) / 86_400.0) } ?: 0.0
+        val present = values.keys + (if ("lymphocytes_abs" in values && "wbc" in values) setOf("lymphocyte_pct") else emptySet())
+        val missing = PhenoAge.REQUIRED.filter { it !in present }
         return Values(
             bodyFatPct = scaleMedian("body_fat")?.takeIf { it in 3.0..70.0 },
             visceralFat = scaleMedian("visceral_fat")?.takeIf { it in 1.0..59.0 },
             leanMassKg = lean?.takeIf { it in 20.0..150.0 },
             heightCm = heightCm?.takeIf { it > 0 },
             female = female,
-            phenoAge = pheno,
-            bloodRecency = if (pheno != null) recency else 0.0,
+            phenoAge = partial?.let { ageYears + it.gapYears },
+            bloodRecency = if (partial != null) recency else 0.0,
             bloodTakenAt = takenAt,
             phenoMissing = missing,
+            bloodGapYears = partial?.gapYears,
+            bloodCoverage = partial?.coverage ?: 0.0,
+            bloodUsed = partial?.used.orEmpty(),
+            bloodSubstitutes = partial?.let { p -> subs.filterKeys { it in p.used } }.orEmpty(),
+            bloodOutOfRange = PhenoAge.outOfRange(values),
             lastScaleAt = lastScale,
         )
     }

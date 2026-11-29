@@ -25,6 +25,10 @@ object LabAliases {
         a("rdw", "rdw", "rdw_cv", "red_cell_distribution_width", "rdw_cv_pct", "red_cell_distribution_width_cv", "rdw_cv_percent")
         a("wbc", "wbc", "total_leucocyte_count", "total_leukocyte_count", "tlc", "total_wbc_count", "white_blood_cell_count", "wbc_count",
             "leukocytes", "leucocytes", "white_blood_cells", "total_white_blood_cell_count", "wbc_total")
+        // Stand-ins for Blood Age: HbA1c for fasting glucose, eGFR for creatinine.
+        a("hba1c", "hba1c", "hb_a1c", "a1c", "hemoglobin_a1c", "haemoglobin_a1c", "glycated_hemoglobin", "glycated_haemoglobin",
+            "glycosylated_hemoglobin", "glycosylated_haemoglobin", "glycated_hb", "hba1c_glycated_hemoglobin", "hba1c_ngsp", "hba1c_ifcc")
+        a("egfr", "egfr", "e_gfr", "estimated_gfr", "gfr_estimated", "egfr_ckd_epi", "estimated_glomerular_filtration_rate", "egfr_ckd_epi_2021")
     }
 
     /** Glucose without "fasting" in the name. Used for Blood Age only when no fasting value exists. */

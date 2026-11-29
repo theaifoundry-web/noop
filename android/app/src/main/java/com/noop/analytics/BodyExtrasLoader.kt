@@ -29,6 +29,8 @@ object BodyExtrasLoader {
             val known = MarkerCatalog.definition(r.markerKey) != null
             val key = if (known) r.markerKey else (LabAliases.canonicalKey(r.markerKey, "", r.unit) ?: r.markerKey)
             if (!known && LabAliases.snake(r.markerKey) in LabAliases.PLAIN_GLUCOSE) { plainGlucose += r; continue }
+            // HbA1c and eGFR stand in for fasting glucose and creatinine; BodyExtras reads their units itself.
+            if (key == "hba1c" || key == "egfr") { out += r.copy(markerKey = key); continue }
             if (key !in BLOOD_AGE_KEYS) { out += r; continue }
             val v = r.value
             if (v == null) { out += r.copy(markerKey = key); continue }

@@ -116,6 +116,16 @@ object VitalityEngine {
             // composition was absent from Body Age entirely, so an overweight wearer never aged on it.
             out.add(Contribution("bmi", "Body mass index", ((it.coerceIn(25.0, 40.0) - 25.0) / 5.0) * 0.270))
         }
+        // Fork: blend the blood age in at its share (BodyExtras.Values.bloodWeight, at most 25%): every other
+        // factor keeps (1 − share) of its pull, and blood adds share × (blood age − your age) years. With no
+        // usable blood test the share is 0 and the other factors carry the full weight.
+        val gap = ex?.bloodGapYears
+        val w = ex?.bloodWeight ?: 0.0
+        if (gap != null && w > 0.0) {
+            for (i in out.indices) out[i] = out[i].copy(lnHazard = out[i].lnHazard * (1 - w))
+            val years = w * gap.coerceIn(-15.0, 15.0)
+            out.add(Contribution("blood", "Blood test", years * lnHazardPerYear / overlapShrink))
+        }
         return out
     }
 

@@ -83,6 +83,76 @@ object PhenoAge {
         )
     }
 
+    /**
+     * Fork: a healthy-average panel, used for markers a test did not include. A missing marker sits at this
+     * value, so it neither adds nor takes off years.
+     */
+    val REFERENCE: Map<String, Double> = mapOf(
+        "albumin" to 42.0, "creatinine" to 80.0, "fasting_glucose" to 5.2, "crp" to 2.0, "lymphocyte_pct" to 30.0,
+        "mcv" to 90.0, "rdw" to 13.2, "alp" to 70.0, "wbc" to 6.5,
+    )
+
+    /**
+     * Fork: how much each marker can move PhenoAge, as |coefficient| × a typical between-person spread
+     * (albumin 3.5 g/L, creatinine 18 µmol/L, glucose 1 mmol/L, ln CRP 1.1, lymphocytes 7.5 %, MCV 5 fL,
+     * RDW 1.1 %, ALP 22 U/L, white cells 1.8). Its share of the total is that marker's share of the panel:
+     * RDW about 28%, glucose 15%, creatinine 13%, MCV 10%, albumin 9%, CRP 8%, white cells 8%,
+     * lymphocytes 7%, ALP 3%.
+     */
+    val INFO_WEIGHT: Map<String, Double> = mapOf(
+        "albumin" to 0.0336 * 3.5, "creatinine" to 0.0095 * 18.0, "fasting_glucose" to 0.1953 * 1.0, "crp" to 0.0954 * 1.1,
+        "lymphocyte_pct" to 0.0120 * 7.5, "mcv" to 0.0268 * 5.0, "rdw" to 0.3306 * 1.1, "alp" to 0.00188 * 22.0, "wbc" to 0.0554 * 1.8,
+    )
+
+    /** Fork: plausible range per marker in canonical units; a value outside is treated as a unit mix-up and skipped. */
+    private val RANGE: Map<String, ClosedFloatingPointRange<Double>> = mapOf(
+        "albumin" to 15.0..70.0, "creatinine" to 20.0..1500.0, "fasting_glucose" to 2.0..40.0, "crp" to 0.0..300.0,
+        "lymphocyte_pct" to 1.0..90.0, "mcv" to 50.0..130.0, "rdw" to 8.0..30.0, "alp" to 5.0..1500.0, "wbc" to 0.5..60.0,
+    )
+
+    /** Fork: markers present in [values] whose value is outside a plausible range, in [REQUIRED] order. */
+    fun outOfRange(values: Map<String, Double>): List<String> =
+        REQUIRED.filter { k -> values[k]?.let { !it.isFinite() || it !in RANGE.getValue(k) } ?: false }
+
+    /** Fork: fewest markers that give a blood estimate at all. */
+    const val MIN_MARKERS = 2
+
+    data class Partial(
+        /** Blood age minus your age, in years (negative = younger). */
+        val gapYears: Double,
+        /** Share of the full panel's information this test had (0..1), from [INFO_WEIGHT]. */
+        val coverage: Double,
+        /** Markers that went in, in [REQUIRED] order. */
+        val used: List<String>,
+        /** Markers that were on the test but outside a plausible range. */
+        val outOfRange: List<String>,
+    )
+
+    /**
+     * Fork: blood age from whatever markers a test has. Missing markers are filled from [REFERENCE], so they
+     * count as average. The result is the gap between this panel and the reference panel, plus the reference
+     * panel's own gap from your age scaled by [Partial.coverage]; with all nine markers that is exactly
+     * PhenoAge minus your age, so adding the last marker never makes the number jump. Null with fewer than
+     * [MIN_MARKERS] usable markers.
+     */
+    fun partial(values: Map<String, Double>, ageYears: Double): Partial? {
+        if (ageYears <= 0) return null
+        val withLymph = HashMap(values)
+        if (withLymph["lymphocyte_pct"] == null) {
+            val abs = values["lymphocytes_abs"]; val w = values["wbc"]
+            if (abs != null && w != null && w > 0) withLymph["lymphocyte_pct"] = abs / w * 100.0
+        }
+        val bad = outOfRange(withLymph)
+        val good = LinkedHashMap<String, Double>()
+        for (k in REQUIRED) { val v = withLymph[k] ?: continue; if (k !in bad) good[k] = v }
+        if (good.size < MIN_MARKERS) return null
+        val ref = panelFrom(REFERENCE)?.let { compute(it, ageYears) } ?: return null
+        val mine = panelFrom(REFERENCE + good)?.let { compute(it, ageYears) } ?: return null
+        val coverage = good.keys.sumOf { INFO_WEIGHT.getValue(it) } / INFO_WEIGHT.values.sum()
+        val gap = (mine - ref) + coverage * (ref - ageYears)
+        return Partial(gap, coverage, good.keys.toList(), bad)
+    }
+
     /** Which required markers are missing from [present] (lymphocyte % counts as present via the absolute count). */
     fun missing(present: Set<String>): List<String> = REQUIRED.filter { k ->
         if (k == "lymphocyte_pct") !(k in present || ("lymphocytes_abs" in present && "wbc" in present)) else k !in present

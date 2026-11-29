@@ -98,8 +98,12 @@ object CoachHealthContext {
                 sb.append(".\n")
             }
         }
-        extras?.phenoAge?.let { sb.append("BLOOD AGE (PhenoAge): ${it.roundToInt()} from the blood test of ${extras?.bloodTakenAt?.let { t -> day(t) } ?: "?"}.\n") }
-        if (extras != null && extras.phenoAge == null) sb.append("Blood age not available; missing markers: ${extras.phenoMissing.joinToString(", ")}.\n")
+        extras?.phenoAge?.let { sb.append("BLOOD AGE (PhenoAge): ${it.roundToInt()} from the blood test of ${extras?.bloodTakenAt?.let { t -> day(t) } ?: "?"}, " +
+            "using ${extras?.bloodUsed?.size ?: 0} of 9 markers (${extras?.bloodUsed?.joinToString(", ")}" +
+            "${extras?.bloodSubstitutes?.takeIf { s -> s.isNotEmpty() }?.entries?.joinToString(prefix = "; stand-ins: ") { (k, v) -> "$k from $v" } ?: ""}). " +
+            "Blood counts for ${((extras?.bloodWeight ?: 0.0) * 100).roundToInt()}% of Fitness Age (25% max for a full, recent panel); " +
+            "missing markers count as average: ${extras?.phenoMissing?.joinToString(", ")?.ifEmpty { "none" }}.\n") }
+        if (extras != null && extras.phenoAge == null) sb.append("No blood age counted (Fitness Age uses band and scale factors only); markers not found: ${extras.phenoMissing.joinToString(", ")}.\n")
         extras?.let { sb.append("Smart-scale report: ${it.lastScaleAt?.let { t -> "last ${day(t)}" } ?: "none uploaded"} (weekly uploads expected).\n") }
 
         // Lab Book values (blood + body + stand-up), latest per marker plus the previous one for trend.

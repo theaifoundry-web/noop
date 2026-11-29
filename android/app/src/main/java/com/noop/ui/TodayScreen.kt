@@ -1683,6 +1683,8 @@ fun TodayScreen(
                 TodaySection.ADDED_CARDS ->
                     selectedDayOffset == 0 && enabledHostedCards.isNotEmpty()
                 TodaySection.LIGHT_WINDOW -> selectedDayOffset == 0
+                // Fork: Latest Workouts lives on the Workouts tab only (it's in the bottom bar now).
+                TodaySection.WORKOUTS -> false
                 else -> true
             }
             if (!sectionVisible) return@forEach
@@ -7323,7 +7325,7 @@ private fun WorkoutGlyph(icon: ImageVector, modifier: Modifier = Modifier) {
 // MARK: - Today footer sections
 
 @Composable
-private fun TodayWorkoutsSection(workouts: List<WorkoutRow>, onSelect: (WorkoutRow) -> Unit) {
+internal fun TodayWorkoutsSection(workouts: List<WorkoutRow>, onSelect: (WorkoutRow) -> Unit) {
     // Single column, newest first: the 2x2 grid truncated durations on narrow phones and read as
     // unrelated stat tiles rather than a chronological feed. Full-width tiles have room for the
     // kcal chip, so the #332 compactDelta workaround is no longer needed here.

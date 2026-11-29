@@ -85,7 +85,8 @@ object NutritionCoach {
         val id: String = UUID.randomUUID().toString(),
         val role: String, // "user" | "assistant" | "note"
         val text: String,
-        val image: Bitmap? = null,
+        /** Thumbnails of the photos sent with this message, in the order they were attached. */
+        val images: List<Bitmap> = emptyList(),
         val events: List<CoachEvent> = emptyList(),
     )
 
@@ -108,6 +109,7 @@ Photos and descriptions
 - If you can estimate well enough, log straight away and say what you assumed.
 - Ask before logging only when an answer would change the totals noticeably and you can't judge it from the photo: hidden oil, butter or sugar, sauces, a portion size you can't read, several servings, or whether they ate all of it. Ask at most three short questions in one message, each with your best guess so they can just say yes ("About 1 cup (180 g) of rice, or more?"). After they answer, log.
 - Packaged food: if a nutrition label is visible, use it.
+- One message can carry several photos. They may show one meal from different angles, a label or menu next to the plate, before and after (what was left), or separate meals. Work out which, say how you read them, and log each meal once: never log the same food twice because it appears in two photos.
 - Put the items of one meal in one log_food call. Use the meal type that fits the time unless they say otherwise.
 
 Amending and deleting
@@ -246,6 +248,40 @@ Replies
 
     // ------------------------------------------------------------------ images
 
+    /** Most photos one message can carry. Each is at most [MAX_PHOTO_BYTES], so a full message stays well under the API's request limit. */
+    const val MAX_PHOTOS = 6
+    private const val MAX_PHOTO_BYTES = 2_500_000
+
+    /**
+     * Fork: photos are only sent in full with the newest message that has any. Older photo blocks in the
+     * history become a short note, so a long chat with several photo messages never grows past the API's
+     * request size (the reply to each photo message already says what was in it).
+     */
+    internal fun stripOlderPhotos(history: JSONArray) {
+        var newestWithPhoto = -1
+        for (i in 0 until history.length()) if (hasPhoto(history.optJSONObject(i))) newestWithPhoto = i
+        for (i in 0 until newestWithPhoto) {
+            val turn = history.optJSONObject(i) ?: continue
+            if (!hasPhoto(turn)) continue
+            val content = turn.optJSONArray("content") ?: continue
+            val kept = JSONArray()
+            var dropped = 0
+            for (j in 0 until content.length()) {
+                val b = content.optJSONObject(j)
+                if (b?.optString("type") == "image") dropped++ else kept.put(content.opt(j))
+            }
+            kept.put(JSONObject().put("type", "text").put("text",
+                "(${if (dropped == 1) "A photo" else "$dropped photos"} sent here earlier, no longer attached. Your reply to it says what was in it.)"))
+            turn.put("content", kept)
+        }
+    }
+
+    private fun hasPhoto(turn: JSONObject?): Boolean {
+        if (turn?.optString("role") != "user") return false
+        val c = turn.optJSONArray("content") ?: return false
+        return (0 until c.length()).any { c.optJSONObject(it)?.optString("type") == "image" }
+    }
+
     /** Decode, rotate (via ImageDecoder on API 28+), shrink to ≤1568 px and JPEG-encode a picked photo. */
     suspend fun prepareImage(ctx: Context, uri: Uri): Pair<ByteArray, Bitmap>? = withContext(Dispatchers.IO) {
         runCatching {
@@ -273,7 +309,7 @@ Replies
             val out = ByteArrayOutputStream()
             var q = 85
             bmp.compress(Bitmap.CompressFormat.JPEG, q, out)
-            while (out.size() > 3_500_000 && q > 40) { out.reset(); q -= 15; bmp.compress(Bitmap.CompressFormat.JPEG, q, out) }
+            while (out.size() > MAX_PHOTO_BYTES && q > 40) { out.reset(); q -= 15; bmp.compress(Bitmap.CompressFormat.JPEG, q, out) }
             val thumbScale = 480f / maxOf(bmp.width, bmp.height)
             val thumb = if (thumbScale < 1f)
                 Bitmap.createScaledBitmap(bmp, (bmp.width * thumbScale).toInt().coerceAtLeast(1), (bmp.height * thumbScale).toInt().coerceAtLeast(1), true)
@@ -529,7 +565,7 @@ Replies
             401, 403 -> "Anthropic didn't accept your API key. Check it under Coach key and model."
             402 -> "Your Anthropic account is out of credit. Add credit at console.anthropic.com."
             404 -> "That model isn't available on your Anthropic account. Pick another model in settings."
-            413 -> "That photo is too large to send. Try another one."
+            413 -> "Those photos are too large to send together. Try fewer photos."
             429 -> "Anthropic's rate limit was reached. Wait a minute and try again."
             529, in 500..599 -> "Anthropic is busy right now (HTTP $code). Try again in a moment."
             else -> "Anthropic returned an error (HTTP $code)."
@@ -568,16 +604,17 @@ Replies
     // ------------------------------------------------------------------ the turn
 
     /**
-     * Send one user turn ([text] and/or a JPEG [image]) and run tool calls until Claude finishes.
+     * Send one user turn ([text] and/or up to [MAX_PHOTOS] JPEG [images]) and run tool calls until Claude finishes.
      * Updates [NutritionCoachSession] as it goes. Returns normally; errors land in the session's error.
      */
-    suspend fun send(ctx: Context, repo: WhoopRepository, text: String, image: Pair<ByteArray, Bitmap>?) {
+    suspend fun send(ctx: Context, repo: WhoopRepository, text: String, images: List<Pair<ByteArray, Bitmap>> = emptyList()) {
         val s = NutritionCoachSession
         if (s.busy.value) return
         val key = NutritionStore.anthropicKey(ctx)
         if (key.isNullOrBlank()) { s.error.value = "Add your Anthropic API key first (Coach key and model)."; return }
         val trimmed = text.trim()
-        if (trimmed.isEmpty() && image == null) return
+        val photos = images.take(MAX_PHOTOS)
+        if (trimmed.isEmpty() && photos.isEmpty()) return
 
         s.busy.value = true
         s.error.value = null
@@ -585,7 +622,7 @@ Replies
             s.resetConversation()
             s.ui.value = s.ui.value + UiMsg(role = "note", text = "Started a fresh chat to keep things fast. Everything you logged is saved.")
         }
-        s.ui.value = s.ui.value + UiMsg(role = "user", text = trimmed, image = image?.second)
+        s.ui.value = s.ui.value + UiMsg(role = "user", text = trimmed, images = photos.map { it.second })
 
         val model = NutritionStore.coachModel(ctx)
         val historyLenBefore = s.history.length()
@@ -605,13 +642,16 @@ Replies
                     content.put(JSONObject().put("type", "text").put("text", "Since your last reply the user tapped Undo on: " + notes.joinToString("; ")))
                     s.pendingNotes.clear()
                 }
-                if (image != null) {
+                photos.forEachIndexed { i, photo ->
+                    if (photos.size > 1) content.put(JSONObject().put("type", "text").put("text", "Photo ${i + 1} of ${photos.size}:"))
                     content.put(JSONObject().put("type", "image").put("source", JSONObject()
                         .put("type", "base64").put("media_type", "image/jpeg")
-                        .put("data", Base64.encodeToString(image.first, Base64.NO_WRAP))))
+                        .put("data", Base64.encodeToString(photo.first, Base64.NO_WRAP))))
                 }
-                content.put(JSONObject().put("type", "text").put("text", trimmed.ifEmpty { "Please log this meal." }))
+                content.put(JSONObject().put("type", "text").put("text",
+                    trimmed.ifEmpty { if (photos.size > 1) "Please log what these photos show." else "Please log this meal." }))
                 s.history.put(JSONObject().put("role", "user").put("content", content))
+                stripOlderPhotos(s.history)
 
                 var rounds = 0
                 while (true) {

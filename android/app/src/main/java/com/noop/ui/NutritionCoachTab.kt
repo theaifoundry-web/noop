@@ -8,6 +8,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -79,31 +81,43 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
     val hasKey = remember(changes) { NutritionStore.anthropicKey(context) != null }
 
     var input by rememberSaveable { mutableStateOf("") }
-    var pending by remember { mutableStateOf<Pair<ByteArray, Bitmap>?>(null) }
+    // Fork: several photos per message (up to NutritionCoach.MAX_PHOTOS), in the order they were added.
+    var pending by remember { mutableStateOf<List<Pair<ByteArray, Bitmap>>>(emptyList()) }
     var preparing by remember { mutableStateOf(false) }
     var cameraUri by remember { mutableStateOf<Uri?>(null) }
     var photoError by remember { mutableStateOf<String?>(null) }
-    // When a gallery photo was taken (from its EXIF), so the coach logs the meal at that time.
+    // When the earliest gallery photo was taken (from its EXIF), so the coach logs the meal at that time.
     var pendingTakenAt by remember { mutableStateOf<Long?>(null) }
 
-    fun loadPhoto(uri: Uri, fromGallery: Boolean = false) {
-        preparing = true
+    fun loadPhotos(uris: List<Uri>, fromGallery: Boolean = false) {
+        if (uris.isEmpty()) return
+        val room = NutritionCoach.MAX_PHOTOS - pending.size
         photoError = null
-        pendingTakenAt = null
+        if (room <= 0) { photoError = "Up to ${NutritionCoach.MAX_PHOTOS} photos per message."; return }
+        val take = uris.take(room)
+        preparing = true
         scope.launch {
-            if (fromGallery) pendingTakenAt = photoTakenAt(context, uri)
-            val prepared = NutritionCoach.prepareImage(context, uri)
+            var failed = 0
+            for (uri in take) {
+                if (fromGallery) photoTakenAt(context, uri)?.let { t -> pendingTakenAt = pendingTakenAt?.let { minOf(it, t) } ?: t }
+                val prepared = NutritionCoach.prepareImage(context, uri)
+                if (prepared == null) failed++ else pending = pending + prepared
+            }
             preparing = false
-            if (prepared == null) photoError = "Couldn't open that photo. Try another one." else pending = prepared
+            photoError = when {
+                failed > 0 -> if (failed == 1) "Couldn't open one photo. Try another one." else "Couldn't open $failed photos. Try others."
+                uris.size > take.size -> "Added ${take.size}: up to ${NutritionCoach.MAX_PHOTOS} photos per message."
+                else -> null
+            }
         }
     }
 
-    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) loadPhoto(uri, fromGallery = true)
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(NutritionCoach.MAX_PHOTOS)) { uris ->
+        loadPhotos(uris, fromGallery = true)
     }
     val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val uri = cameraUri
-        if (ok && uri != null) loadPhoto(uri)
+        if (ok && uri != null) loadPhotos(listOf(uri))
     }
 
     fun launchCamera() {
@@ -130,22 +144,23 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
 
     fun send(text: String) {
         if (busy) return
-        val img = pending
-        if (text.isBlank() && img == null) return
+        val imgs = pending
+        if (text.isBlank() && imgs.isEmpty()) return
         input = ""
-        pending = null
-        val taken = pendingTakenAt?.takeIf { img != null }
+        pending = emptyList()
+        photoError = null
+        val taken = pendingTakenAt?.takeIf { imgs.isNotEmpty() }
         pendingTakenAt = null
         val nowSec = System.currentTimeMillis() / 1000L
         // Only worth saying when the photo is older than a few minutes (and not from last month).
         val outText = if (taken != null && nowSec - taken in 15 * 60L..7 * 86400L) {
             val f = java.time.Instant.ofEpochSecond(taken).atZone(NutritionStore.zone())
                 .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-            "[Photo taken $f] $text".trim()
+            "[${if (imgs.size > 1) "Earliest photo" else "Photo"} taken $f] $text".trim()
         } else text
         NutritionCoachSession.lastFailedText.value = null
         NutritionCoachSession.activeStrapId = viewModel.activeStrapId
-        NutritionCoachSession.scope.launch { NutritionCoach.send(context.applicationContext, viewModel.repo, outText, img) }
+        NutritionCoachSession.scope.launch { NutritionCoach.send(context.applicationContext, viewModel.repo, outText, imgs) }
     }
 
     if (!hasKey) {
@@ -251,36 +266,46 @@ internal fun NutritionCoachTab(viewModel: AppViewModel, openCameraRequest: Int, 
                 }
             }
             photoError?.let { Text(it, style = NoopType.caption, color = Palette.statusCritical) }
-            pending?.let { (_, thumb) ->
-                Box {
-                    Image(
-                        bitmap = thumb.asImageBitmap(), contentDescription = "Meal photo to send",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(96.dp).clip(RoundedCornerShape(12.dp)),
-                    )
-                    IconButton(
-                        onClick = { pending = null },
-                        modifier = Modifier.align(Alignment.TopEnd).size(28.dp).clip(RoundedCornerShape(50)).background(Palette.surfaceBase.copy(alpha = 0.7f)),
-                    ) { Icon(Icons.Filled.Close, contentDescription = "Remove photo", tint = Palette.textPrimary, modifier = Modifier.size(16.dp)) }
+            if (pending.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    pending.forEachIndexed { i, (_, thumb) ->
+                        Box {
+                            Image(
+                                bitmap = thumb.asImageBitmap(), contentDescription = "Photo ${i + 1} to send",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(if (pending.size == 1) 96.dp else 80.dp).clip(RoundedCornerShape(12.dp)),
+                            )
+                            IconButton(
+                                onClick = { pending = pending.filterIndexed { j, _ -> j != i }; if (pending.isEmpty()) pendingTakenAt = null },
+                                modifier = Modifier.align(Alignment.TopEnd).size(28.dp).clip(RoundedCornerShape(50)).background(Palette.surfaceBase.copy(alpha = 0.7f)),
+                            ) { Icon(Icons.Filled.Close, contentDescription = "Remove photo ${i + 1}", tint = Palette.textPrimary, modifier = Modifier.size(16.dp)) }
+                        }
+                    }
                 }
+                if (pending.size > 1) Text("${pending.size} of ${NutritionCoach.MAX_PHOTOS} photos. They go in one message, so the coach can read them together.",
+                    style = NoopType.caption, color = Palette.textTertiary)
             }
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it.take(2000) },
-                placeholder = { Text(if (pending != null) "Add details (optional): portion, oil, what you left…" else "Describe a meal, or ask about your sleep, body or tests", style = NoopType.body, color = Palette.textTertiary) },
+                placeholder = { Text(if (pending.isNotEmpty()) "Add details (optional): portion, oil, what you left…" else "Describe a meal, or ask about your sleep, body or tests", style = NoopType.body, color = Palette.textTertiary) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 textStyle = NoopType.body.copy(color = Palette.textPrimary),
                 maxLines = 5,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(enabled = !busy && !preparing, onClick = { launchCamera() }) {
+                val roomForMore = pending.size < NutritionCoach.MAX_PHOTOS
+                IconButton(enabled = !busy && !preparing && roomForMore, onClick = { launchCamera() }) {
                     Icon(Icons.Filled.CameraAlt, contentDescription = "Take a photo", tint = Palette.accent)
                 }
-                IconButton(enabled = !busy && !preparing, onClick = {
+                IconButton(enabled = !busy && !preparing && roomForMore, onClick = {
                     pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }) { Icon(Icons.Filled.Photo, contentDescription = "Pick a photo", tint = Palette.accent) }
+                }) { Icon(Icons.Filled.Photo, contentDescription = "Pick photos", tint = Palette.accent) }
                 Spacer(Modifier.weight(1f))
-                val canSend = !busy && !preparing && (input.isNotBlank() || pending != null)
+                val canSend = !busy && !preparing && (input.isNotBlank() || pending.isNotEmpty())
                 NoopButton(text = "Send", leadingIcon = Icons.AutoMirrored.Filled.Send, enabled = canSend) { send(input) }
             }
         }
@@ -300,9 +325,19 @@ private fun UserBubble(m: NutritionCoach.UiMsg) {
             verticalArrangement = Arrangement.spacedBy(6.dp),
             horizontalAlignment = Alignment.End,
         ) {
-            m.image?.let {
-                Image(bitmap = it.asImageBitmap(), contentDescription = "Meal photo", contentScale = ContentScale.Crop,
+            if (m.images.size == 1) {
+                Image(bitmap = m.images[0].asImageBitmap(), contentDescription = "Meal photo", contentScale = ContentScale.Crop,
                     modifier = Modifier.width(200.dp).height(150.dp).clip(RoundedCornerShape(10.dp)))
+            } else if (m.images.size > 1) {
+                // Fork: several photos as a small grid, three to a row.
+                m.images.chunked(3).forEachIndexed { r, row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEachIndexed { c, bmp ->
+                            Image(bitmap = bmp.asImageBitmap(), contentDescription = "Photo ${r * 3 + c + 1}", contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(84.dp).clip(RoundedCornerShape(10.dp)))
+                        }
+                    }
+                }
             }
             if (m.text.isNotBlank()) Text(m.text, style = NoopType.body, color = Palette.textPrimary)
         }

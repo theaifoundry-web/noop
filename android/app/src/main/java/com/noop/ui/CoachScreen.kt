@@ -118,7 +118,7 @@ fun CoachScreen(
             if (handed != null && hasKey) {
                 com.noop.nutrition.NutritionCoachSession.activeStrapId = appVm.activeStrapId
                 com.noop.nutrition.NutritionCoachSession.scope.launch {
-                    com.noop.nutrition.NutritionCoach.send(context.applicationContext, appVm.repo, handed, null)
+                    com.noop.nutrition.NutritionCoach.send(context.applicationContext, appVm.repo, handed)
                 }
             }
         }

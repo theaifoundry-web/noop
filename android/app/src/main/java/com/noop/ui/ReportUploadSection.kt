@@ -87,7 +87,7 @@ internal fun ReportUploadCard(vm: AppViewModel, onSaved: () -> Unit) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Upload a report", style = NoopType.headline, color = Palette.textPrimary)
             Text("A photo or PDF of a blood test or your smart-scale report. The AI coach reads every value, you check them, " +
-                "then they're saved here with charts over time. They also feed Body Age and the coach.",
+                "then they're saved here with charts over time. They also feed your Fitness Age and the coach.",
                 style = NoopType.subhead, color = Palette.textSecondary)
             PrimaryActionButton(
                 if (busyKind == ReportExtractor.Kind.BLOOD) "Reading blood test…" else "Blood test (photo or PDF)",

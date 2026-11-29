@@ -611,8 +611,11 @@ fun TodayScreen(
                 StressModel.build(days, stored)?.score
             }
         }.getOrNull()
+        // Fork: the single live Fitness Age (same number Health shows), stored value only as a fallback.
         fitnessAgeToday = runCatching {
-            viewModel.repo.latestMetricComputedUnion(viewModel.activeStrapId, "fitness_age")?.value
+            FitnessAgeLive.load(viewModel, days, ProfileStore.from(context.applicationContext)).result?.bodyAge
+        }.getOrNull() ?: runCatching {
+            viewModel.repo.latestMetricComputedUnion(viewModel.activeStrapId, "body_age")?.value
         }.getOrNull()
         vo2maxToday = runCatching {
             viewModel.repo.latestMetricComputedUnion(viewModel.activeStrapId, "vo2max_est")?.value
@@ -1669,7 +1672,7 @@ fun TodayScreen(
             }
             val sectionVisible = when (section) {
                 TodaySection.LIVE_SESSION ->
-                    selectedDayOffset == 0 && (liveSessionsEnabled || activeLiveSession != null)
+                    selectedDayOffset == 0 && activeLiveSession != null // fork: start from Workouts; Today only shows a running session
                 TodaySection.YOUR_CARDS ->
                     selectedDayOffset == 0 && visibleDashboardCards.isNotEmpty()
                 TodaySection.MENSTRUAL_CYCLE ->
@@ -1679,6 +1682,7 @@ fun TodayScreen(
                     selectedDayOffset == 0 && journalReminderOn
                 TodaySection.ADDED_CARDS ->
                     selectedDayOffset == 0 && enabledHostedCards.isNotEmpty()
+                TodaySection.LIGHT_WINDOW -> selectedDayOffset == 0
                 else -> true
             }
             if (!sectionVisible) return@forEach
@@ -1934,6 +1938,10 @@ fun TodayScreen(
                         )
                         // #today-hosted-cards: the Trends/Sleep cards the user pulled into Today, in
                         // arranged order. Each is the SAME card its home tab renders (a mirror).
+                        // Fork: the light / UV window, moved here from Nutrition.
+                        TodaySection.LIGHT_WINDOW -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            LightWindowTab(viewModel)
+                        }
                         TodaySection.ADDED_CARDS -> HostedCardsSection(
                             effortScale = effortScale,
                             onOpenStress = onOpenStress,
@@ -2258,7 +2266,7 @@ private fun WorkoutInProgressCard(
  * The whole card is one tap target; [onOpen] begins/re-presents the session dialog.
  */
 @Composable
-private fun LiveSessionEntryCard(onOpen: () -> Unit) {
+internal fun LiveSessionEntryCard(onOpen: () -> Unit) {
     val active by LiveSessionRunner.active.collectAsStateWithLifecycle()
     val runner = active
     var running = false

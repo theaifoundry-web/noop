@@ -70,7 +70,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /** Tabs of the Nutrition screen. */
-internal enum class NutritionTab(val label: String) { TODAY("Today"), TRENDS("Trends"), FASTING("Fasting"), CAFFEINE("Caffeine"), LIGHT("Light") }
+internal enum class NutritionTab(val label: String) { TODAY("Today"), TRENDS("Trends"), FASTING("Fasting"), CAFFEINE("Caffeine") }
 
 /**
  * Nutrition, water and caffeine — one screen with four tabs:
@@ -131,7 +131,6 @@ fun NutritionScreen(viewModel: AppViewModel, initialTab: String? = null, onOpenC
             NutritionTab.TRENDS -> NutritionTrendsTab(viewModel = viewModel)
             NutritionTab.FASTING -> FastingTab()
             NutritionTab.CAFFEINE -> CaffeineWindowTab(viewModel = viewModel, onOpenSettings = { showSettings = true })
-            NutritionTab.LIGHT -> LightWindowTab(viewModel)
         }
         Spacer(Modifier.height(24.dp))
     }
@@ -339,14 +338,11 @@ private fun NutritionTodayTab(
             PaceBar(progress = kcalRes.progress, paceFraction = pace, color = paceColor(kcalRes.status), showPaceTick = dayOffset == 0 && kcalT > 0)
             StatusChip(NutritionPace.headline(NutrientMetric.CALORIES, kcalRes, totals.kcal, kcalT), paceColor(kcalRes.status),
                 modifier = Modifier.clickable { editTarget = NutrientMetric.CALORIES })
-            listOf(NutrientMetric.PROTEIN, NutrientMetric.CARBS, NutrientMetric.FAT).forEach { m ->
+            listOf(NutrientMetric.PROTEIN, NutrientMetric.CARBS, NutrientMetric.FAT, NutrientMetric.FIBER).forEach { m ->
                 val t = targets[m] ?: 0.0
                 val v = totals.value(m)
                 val res = NutritionPace.evaluate(m, v, t, pace)
                 MacroRow(m, v, t, res, showTick = dayOffset == 0) { editTarget = m }
-            }
-            if (totals.fiberG > 0) {
-                Text("Fibre ${fmtNum(totals.fiberG)} g", style = NoopType.caption, color = Palette.textTertiary)
             }
         }
     }
@@ -583,13 +579,14 @@ private fun FoodEditDialog(
     var protein by remember { mutableStateOf(entry?.proteinG?.let { fmtNum(it) } ?: "") }
     var carbs by remember { mutableStateOf(entry?.carbsG?.let { fmtNum(it) } ?: "") }
     var fat by remember { mutableStateOf(entry?.fatG?.let { fmtNum(it) } ?: "") }
+    var fiber by remember { mutableStateOf(entry?.fiberG?.let { fmtNum(it) } ?: "") }
     var time by remember { mutableStateOf(clockOf(baseTs)) }
     var meal by remember { mutableStateOf(entry?.meal ?: Meal.forHour(Instant.ofEpochSecond(baseTs).atZone(zone).hour)) }
 
     fun num(s: String) = s.trim().replace(',', '.').toDoubleOrNull()
     val parsedTime = runCatching { LocalTime.parse(time.trim().padStart(5, '0')) }.getOrNull()
     val valid = name.isNotBlank() && num(kcal) != null && parsedTime != null &&
-        listOf(protein, carbs, fat).all { it.isBlank() || num(it) != null }
+        listOf(protein, carbs, fat, fiber).all { it.isBlank() || num(it) != null }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -607,6 +604,10 @@ private fun FoodEditDialog(
                     NumField("Carbs g", carbs, Modifier.weight(1f)) { carbs = it }
                     NumField("Fat g", fat, Modifier.weight(1f)) { fat = it }
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NumField("Fibre g", fiber, Modifier.weight(1f)) { fiber = it }
+                    Spacer(Modifier.weight(1f))
+                }
                 OutlinedTextField(time, { s -> time = s.filter { it.isDigit() || it == ':' }.take(5) }, label = { Text("Time (HH:mm)") },
                     singleLine = true, isError = parsedTime == null, modifier = Modifier.fillMaxWidth())
                 SegmentedPillControl(items = Meal.entries, selection = meal, label = { it.label }, onSelect = { meal = it }, adaptsToAvailableWidth = true)
@@ -621,7 +622,7 @@ private fun FoodEditDialog(
                 onSave(
                     NutritionStore.FoodDraft(
                         name = name, portion = portion, kcal = num(kcal) ?: 0.0, proteinG = num(protein) ?: 0.0,
-                        carbsG = num(carbs) ?: 0.0, fatG = num(fat) ?: 0.0, fiberG = entry?.fiberG ?: 0.0,
+                        carbsG = num(carbs) ?: 0.0, fatG = num(fat) ?: 0.0, fiberG = num(fiber) ?: 0.0,
                         meal = meal, ts = ts, confidence = "manual", source = entry?.source ?: "manual",
                     ),
                     entry,

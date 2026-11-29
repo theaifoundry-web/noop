@@ -29,7 +29,7 @@ object LabUnits {
     )
 
     private fun norm(u: String): String = u.trim().lowercase(Locale.US)
-        .replace("μ", "µ").replace("mcg", "µg").replace("ug", "µg").replace("umol", "µmol").replace("uiu", "µiu").replace("uu/", "µu/").replace("/ul", "/µl")
+        .replace("μ", "µ").replace("mcg", "µg").replace("ug", "µg").replace("umol", "µmol").replace("uiu", "µiu").replace("uu/", "µu/").replace("/ul", "/µl").replace("cumm", "mm3").replace("mm³", "mm3").replace("gm/", "g/").replace("gms/", "g/")
         .replace(" ", "").replace("×", "x").replace("^", "")
 
     /** Convert [value] in [unit] to the canonical unit for [key]. */
@@ -41,6 +41,7 @@ object LabUnits {
         // Count units: 10^9/L, 10^3/µL, x10E9/L, K/µL and "thousand/µL" are all the same number.
         val countUnits = setOf("109/l", "x109/l", "103/µl", "x103/µl", "k/µl", "thou/µl", "x10e9/l", "10e9/l", "10*9/l", "x10*9/l", "10³/µl", "10⁹/l", "x10⁹/l", "giga/l", "g/l*")
         if (c == "10⁹/l" && u in countUnits) return value
+        if (c == "10⁹/l" && u in setOf("103/mm3", "x103/mm3", "thou/mm3", "10³/mm3", "k/mm3")) return value
         if (c == "10⁹/l" && (u == "cells/µl" || u == "/µl" || u == "/mm3" || u == "cells/mm3")) return value / 1000.0
         return when (key) {
             "fasting_glucose" -> if (u == "mg/dl") value / 18.016 else null
@@ -77,6 +78,7 @@ object LabUnits {
             }
             "bmr" -> if (u == "kj") value / 4.184 else null
             "visceral_fat" -> value   // a unitless index; any label is fine
+            "alt", "ast", "ggt", "alp" -> if (u in setOf("iu/l", "u/l", "units/l", "ui/l", "iu/litre")) value else null
             else -> null
         }
     }

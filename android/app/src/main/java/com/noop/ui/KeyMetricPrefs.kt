@@ -44,8 +44,11 @@ enum class KeyMetric(val raw: String, @StringRes val titleRes: Int) {
         /** The original, hard-coded grid order — the default when the layout isn't customised. */
         val defaultOrder: List<KeyMetric> = listOf(
             CHARGE, EFFORT, REST, HRV, RESTING_HR,
-            BLOOD_OXYGEN, RESPIRATORY, STEPS, WEIGHT, CALORIES,
+            RESPIRATORY, STEPS, WEIGHT, CALORIES,
         )
+
+        /** Fork: tiles that are retired. Kept as enum cases so old saved layouts still parse, but never shown. */
+        val retired: Set<KeyMetric> = setOf(BLOOD_OXYGEN)
     }
 }
 
@@ -103,7 +106,7 @@ object KeyMetricPrefs {
         if (trimmed.isEmpty()) return KeyMetric.defaultOrder
         val seen = LinkedHashSet<KeyMetric>()
         trimmed.split(",").forEach { token ->
-            KeyMetric.fromRaw(token.trim())?.let { seen.add(it) }
+            KeyMetric.fromRaw(token.trim())?.takeIf { it !in KeyMetric.retired }?.let { seen.add(it) }
         }
         return if (seen.isEmpty()) KeyMetric.defaultOrder else seen.toList()
     }

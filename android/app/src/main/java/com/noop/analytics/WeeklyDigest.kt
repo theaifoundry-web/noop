@@ -39,7 +39,7 @@ enum class WeeklyMetric(val key: String) {
         get() = when (this) {
             CHARGE -> "Charge"
             EFFORT -> "Effort"
-            REST -> "Rest"
+            REST -> "Sleep"
             RHR -> "Resting HR"
             HRV -> "HRV"
         }

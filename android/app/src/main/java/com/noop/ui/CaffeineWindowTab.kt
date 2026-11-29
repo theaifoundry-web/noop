@@ -98,7 +98,7 @@ internal fun CaffeineWindowTab(viewModel: AppViewModel, onOpenSettings: () -> Un
             }
             Text(headline, style = NoopType.title2, color = color)
             Text(sub, style = NoopType.subhead, color = Palette.textSecondary)
-            WindowTimeline(plan, now, l.intakes.map { it.atEpochSec })
+            CaffeineWindowChart(plan, now, l.intakes.map { CaffeineWindow.Intake(it.atEpochSec, it.mg) })
             Row {
                 TimeLabel("Woke", clockOf(plan.wakeEpochSec), if (l.wakeFromSleepData) "from your sleep" else "usual time")
                 Spacer(Modifier.weight(1f))
@@ -121,18 +121,8 @@ internal fun CaffeineWindowTab(viewModel: AppViewModel, onOpenSettings: () -> Un
                 val bedCol = if (plan.mgAtBedtime > plan.sleepSafeMg) Palette.statusCritical else Palette.statusPositive
                 Text("${plan.mgAtBedtime.roundToInt()} mg at bedtime", style = NoopType.subhead, color = bedCol)
             }
-            val from = plan.wakeEpochSec - 2 * 3600L
-            val to = plan.bedEpochSec + 2 * 3600L
-            val intakes = l.intakes.map { CaffeineWindow.Intake(it.atEpochSec, it.mg) }
-            val curve = remember(plan, l.intakes) { CaffeineWindow.curve(intakes, from, to, plan.halfLifeHours, CaffeineWindow.STANDARD_CUP_MG) }
-            CaffeineCurve(curve, from, to, plan.sleepSafeMg, now, plan.bedEpochSec)
-            Row {
-                Text(clockOf(from), style = NoopType.caption, color = Palette.textTertiary)
-                Spacer(Modifier.weight(1f))
-                Text("Dashed: sleep-safe level (${plan.sleepSafeMg.roundToInt()} mg)", style = NoopType.caption, color = Palette.textTertiary)
-                Spacer(Modifier.weight(1f))
-                Text(clockOf(to), style = NoopType.caption, color = Palette.textTertiary)
-            }
+            Text("Sleep-safe level at bedtime: ${plan.sleepSafeMg.roundToInt()} mg (the dashed line in the chart above).",
+                style = NoopType.caption, color = Palette.textTertiary)
             if (plan.mgAtBedtime > plan.sleepSafeMg) {
                 Text(
                     "At your bedtime there will still be about ${plan.mgAtBedtime.roundToInt()} mg in your body. In studies, that much " +
@@ -251,7 +241,7 @@ private fun heroText(plan: CaffeineWindow.Plan, now: Long): Triple<String, Strin
             "Hold off until ${clockOf(plan.windowStartEpochSec)}",
             if (plan.windowEmpty) "There's no room for caffeine today without affecting tonight's sleep." else
                 "You're in the wake-up buffer. Your window then runs until ${cut?.let { clockOf(it) }}.",
-            Palette.statusWarning,
+            CAFFEINE_BUFFER,
         )
         CaffeineWindow.Phase.OPEN -> {
             val minsLeft = ((cut ?: now) - now) / 60

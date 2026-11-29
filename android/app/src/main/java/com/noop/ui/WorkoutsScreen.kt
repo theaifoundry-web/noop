@@ -173,18 +173,9 @@ fun WorkoutsScreen(vm: AppViewModel) {
 
     // The manual add/edit dialog target: Some(null) = add, Some(row) = edit, null = closed.
     var dialog by remember { mutableStateOf<DialogTarget?>(null) }
-    var showLiveSession by remember { mutableStateOf(false) }
     var latestDetail by remember { mutableStateOf<WorkoutRow?>(null) }
     latestDetail?.let { row -> WorkoutDetailSheet(vm = vm, row = row, onDismiss = { latestDetail = null }) }
-    val sessionCtx = LocalContext.current
-    if (showLiveSession) {
-        androidx.compose.ui.window.Dialog(
-            onDismissRequest = { showLiveSession = false },
-            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
-        ) {
-            LiveSessionScreen(vm = vm, onClose = { showLiveSession = false })
-        }
-    }
+    // Fork: the beta "Start session" (strap-guided live session) was removed; Start workout is the one way in.
 
     // #64: filters beyond the time range — sport (null = all), source class (null = all), free-text
     // search over the displayed sport. The pure WorkoutFilter applies them AFTER the window cut.
@@ -289,13 +280,6 @@ fun WorkoutsScreen(vm: AppViewModel) {
         // Start + Add sit side-by-side as an action row when a strap is bonded (EXP-018 parity).
         item {
         WorkoutStartSection(vm, onAdd = { dialog = DialogTarget(null) })
-        }
-        // Fork: the strap-guided session lives here now (it left Today).
-        item {
-            LiveSessionEntryCard(onOpen = {
-                if (LiveSessionRunner.active.value == null) startOrResumeLiveSession(vm, sessionCtx)
-                showLiveSession = true
-            })
         }
         // Fork: the Latest Workouts feed moved here from Today.
         item {

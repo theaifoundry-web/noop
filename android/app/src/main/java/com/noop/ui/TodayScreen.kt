@@ -790,16 +790,8 @@ fun TodayScreen(
     // #1694: the Latest-Workouts tile that was tapped. Held HERE, not inside the section: the Today
     // sections are LazyColumn items, and a disposed item would take an open sheet down with it.
     var selectedWorkoutRow by remember { mutableStateOf<WorkoutRow?>(null) }
-    // LIVE SESSIONS (beta, default ON): the "Start session" entry under the hero + its full-screen Dialog
-    // (the same presentation the live-workout overlay / Charge breakdown use — deliberately NOT a nav
-    // destination, so dismissing it leaves the session's runner coaching and this entry is the way back
-    // in). Gated on the Settings `live_sessions_beta` flag; SharedPreferences isn't reactive, so it's read
-    // once into local state like the hydration/day-cycle gates above. The ACTIVE runner is also collected
-    // here (null ↔ runner only — the per-second snapshot is scoped inside the entry card) so a running
-    // session keeps its way-back-in card even if the beta flag was just switched off.
-    var showLiveSession by remember { mutableStateOf(false) }
-    val liveSessionsEnabled = remember { LiveSessionPrefs.enabled(context) }
-    val activeLiveSession by LiveSessionRunner.active.collectAsStateWithLifecycle()
+    // Fork: the beta live session was removed (Start workout is the one way to record), so Today no
+    // longer reads its flag or runner; the LIVE_SESSION section stays in the order registry but never renders.
     // The journal widget's own opt-out (default ON). Read here too so its reorderable section emits no
     // item when disabled — an always-present zero-height slot would leave a blank draggable gap. Same
     // remember-once idiom the card uses; a resume/recompose re-reads it. (#656)
@@ -1690,8 +1682,7 @@ fun TodayScreen(
                         (it != DashboardCard.COACH || BottomBarStyleStore.coachEnabled)
             }
             val sectionVisible = when (section) {
-                TodaySection.LIVE_SESSION ->
-                    selectedDayOffset == 0 && activeLiveSession != null // fork: start from Workouts; Today only shows a running session
+                TodaySection.LIVE_SESSION -> false // fork: the beta live session was removed
                 TodaySection.YOUR_CARDS ->
                     selectedDayOffset == 0 && visibleDashboardCards.isNotEmpty()
                 TodaySection.MENSTRUAL_CYCLE ->
@@ -1791,18 +1782,7 @@ fun TodayScreen(
                         // session keeps the card visible regardless (it is the designed way back into the
                         // dismissed session dialog, see LiveSessionRunner's lifetime note). The gate lives
                         // at the loop level (sectionVisible) so a gated-off section emits no item.
-                        TodaySection.LIVE_SESSION -> LiveSessionEntryCard(
-                            onOpen = {
-                                // Only BEGIN when nothing is in flight: an active runner (running, or ended
-                                // and holding its unseen summary) is simply re-presented, never displaced —
-                                // so a tap can't silently discard a running session or a summary awaiting
-                                // its "Done".
-                                if (LiveSessionRunner.active.value == null) {
-                                    startOrResumeLiveSession(viewModel, context)
-                                }
-                                showLiveSession = true
-                            },
-                        )
+                        TodaySection.LIVE_SESSION -> Unit // fork: removed (never visible, see sectionVisible)
                         // The plain-English read-out, the Charge-tinted Synthesis card. Mirrors the iOS
                         // Synthesis InsightCard; carries the last scored day's read at the rollover (#543).
                         TodaySection.SYNTHESIS -> Box(modifier = Modifier.fillMaxWidth().staggeredAppear(stagger)) {
@@ -2084,14 +2064,6 @@ fun TodayScreen(
     // screen: the runner (held in LiveSessionRunner.active, ticking on the app-wide viewModelScope)
     // keeps guarding, and the entry card above re-opens the same session. Only "End session" + the
     // summary's "Done" (inside the screen) actually finish and clear it.
-    if (showLiveSession) {
-        Dialog(
-            onDismissRequest = { showLiveSession = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-        ) {
-            LiveSessionScreen(vm = viewModel, onClose = { showLiveSession = false })
-        }
-    }
 
     // Key-Metrics layout editor (#251), a Today-local dialog (no new nav destination). Saves the layout
     // and re-reads it into local state so the grid updates immediately and survives relaunch.
@@ -5299,11 +5271,13 @@ private fun TodayLayoutEditorDialog(
     onSave: (List<TodaySection>, List<TodaySection>) -> Unit,
 ) {
     val hiddenSet = remember(initialHidden) { initialHidden.toSet() }
+    // Fork: the removed live session is left out of the editor (it can't render), but kept in the saved
+    // order so the stored layout string stays the same shape.
     val shown = remember {
-        mutableStateListOf<TodaySection>().apply { addAll(initialOrder.filterNot { it in hiddenSet }) }
+        mutableStateListOf<TodaySection>().apply { addAll(initialOrder.filterNot { it in hiddenSet || it == TodaySection.LIVE_SESSION }) }
     }
     val hidden = remember {
-        mutableStateListOf<TodaySection>().apply { addAll(initialOrder.filter { it in hiddenSet }) }
+        mutableStateListOf<TodaySection>().apply { addAll(initialOrder.filter { it in hiddenSet && it != TodaySection.LIVE_SESSION }) }
     }
 
     Dialog(onDismissRequest = onDismiss) {

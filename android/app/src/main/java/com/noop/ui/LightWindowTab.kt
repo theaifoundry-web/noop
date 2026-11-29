@@ -246,6 +246,8 @@ private fun lightHero(p: LightWindow.Plan, now: Long): Triple<String, String, Co
     now < p.morningEnd -> Triple("Good time for daylight now", "About ${p.morningMinutes} minutes outside before ${clockOf(p.morningEnd)} sets your body clock for tonight.", Palette.statusPositive)
     p.strongStart != null && p.strongEnd != null && now in p.strongStart until p.strongEnd -> Triple("Very strong sun until ${clockOf(p.strongEnd)}", "UV is 8 or more. Keep unprotected time short, find shade and drink water.", Palette.statusCritical)
     p.protectStart != null && p.protectEnd != null && now in p.protectStart until p.protectEnd -> Triple("Protect your skin until ${clockOf(p.protectEnd)}", "UV is 3 or more. Daylight still helps your body clock; use shade, a hat or SPF for longer spells.", Palette.statusWarning)
+    // Fork: after sunset there is no daylight left to get, whatever the bed-time plan says.
+    p.sunset != null && now >= p.sunset && now < p.dimFrom -> Triple("The sun has set", "Daylight is done for today. Dim the lights from ${clockOf(p.dimFrom)}, ready for bed at ${clockOf(p.bed)}.", Palette.textPrimary)
     now < p.dimFrom -> Triple("Daylight is still good", "Get outside if you can. Lights down from ${clockOf(p.dimFrom)}.", Palette.accent)
     else -> Triple("Time to dim the lights", "Warm, low light until bed at ${clockOf(p.bed)} helps you fall asleep.", Palette.sleepDeep)
 }

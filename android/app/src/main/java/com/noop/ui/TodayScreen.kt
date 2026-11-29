@@ -1956,12 +1956,7 @@ fun TodayScreen(
                 }
             }
         }
-        // Auto-detect workouts (MVP, opt-in, default OFF), a NON-DESTRUCTIVE "looks like a workout?"
-        // card that suggests logging a detected sustained-elevated-HR bout. Renders nothing when the
-        // toggle is off or there's nothing to suggest. Save → a manual "Workout" row; × → dismissed forever.
-        if (selectedDayOffset == 0) {
-            item { AutoWorkoutNudgeCard(viewModel = viewModel, days = days) }
-        }
+        // Fork: the "looks like a workout?" suggestion moved to the Workouts tab (AutoWorkoutNudgeCard there).
         // Strap battery only while the link is up AND a real reading exists, a stale % from a
         // dropped connection must not present as live (#159).
         item {

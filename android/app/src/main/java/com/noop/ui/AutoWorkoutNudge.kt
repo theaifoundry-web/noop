@@ -47,7 +47,7 @@ import java.time.format.FormatStyle
 import java.util.Locale
 
 /**
- * AutoWorkoutNudge — the NON-DESTRUCTIVE "looks like a workout" Today card (MVP auto-detect, opt-in).
+ * AutoWorkoutNudge — the NON-DESTRUCTIVE "looks like a workout" card (fork: on the Workouts tab) (MVP auto-detect, opt-in).
  *
  * Android twin of iOS `AutoWorkoutCard` (Strand/Screens/AutoWorkoutCard.swift), wired to the byte-parity
  * [AutoWorkoutDetector]. Gated on [NoopPrefs.autoDetectWorkouts] (default OFF) — when off, NOTHING runs

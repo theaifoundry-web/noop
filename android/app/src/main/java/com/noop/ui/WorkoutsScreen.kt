@@ -281,6 +281,9 @@ fun WorkoutsScreen(vm: AppViewModel) {
         item {
         WorkoutStartSection(vm, onAdd = { dialog = DialogTarget(null) })
         }
+        // Fork: the "looks like a workout?" suggestion (opt-in auto-detect) lives here, not on Today.
+        // Renders nothing when the toggle is off or there is nothing to suggest.
+        item { AutoWorkoutNudgeCard(viewModel = vm, days = recentDays) }
         // Fork: the Latest Workouts feed moved here from Today.
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

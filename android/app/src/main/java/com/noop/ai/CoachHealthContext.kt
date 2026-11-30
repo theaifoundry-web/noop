@@ -57,7 +57,7 @@ object CoachHealthContext {
             val bodyAge = fa?.result?.bodyAge ?: repo.latestMetricComputedUnion(activeStrapId, "body_age")?.value
             val contribs = fa?.contributions.orEmpty()
             if (bodyAge != null || contribs.isNotEmpty()) {
-                sb.append("FITNESS AGE (the app's one age number, also called Body Age; updated weekly for the week ending ${fa?.weekEnd ?: "?"}, blood test not included): ${bodyAge?.roundToInt() ?: "not computed yet"} (real age ${profile.age}). Factors in years (+ older, − younger): ")
+                sb.append("FITNESS AGE (the app's one age number, also called Body Age; updated daily from the 7 days ending ${fa?.weekEnd ?: "?"}, blood test not included): ${bodyAge?.roundToInt() ?: "not computed yet"} (real age ${profile.age}). Factors in years (+ older, − younger): ")
                 sb.append(contribs.sortedByDescending { abs(it.lnHazard) }.joinToString("; ") { c ->
                     val y = c.lnHazard * 0.75 / (ln(2.0) / 8.0)
                     "${c.label} ${if (y >= 0) "+" else "−"}${f1(abs(y))}"

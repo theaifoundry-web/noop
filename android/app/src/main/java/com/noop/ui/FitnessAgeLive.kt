@@ -15,8 +15,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * Fork: ONE Fitness Age for the whole app: the mortality-hazard Body Age (VitalityEngine) for the last
- * complete week (see [FitnessAgeWeek]), so Today, Health, the coach and the stored weekly value always show
- * the same number, and it changes once a week rather than every morning. Inputs are the week's band data
+ * 7 complete days (see [FitnessAgeWeek]), so Today, Health, the coach and the stored daily value always show
+ * the same number. It updates every morning on that rolling window. Inputs are the week's band data
  * (a factor with fewer than three readings that week uses the last 7 days, and one with none is named as
  * missing),
  * the profile, the smart-scale report as of the week's end, and the Sleep score's own regularity. The
@@ -29,7 +29,7 @@ internal object FitnessAgeLive {
         val extras: BodyExtras.Values?,
         val vo2max: Double?,
         val expectedVo2max: Double?,
-        /** The Saturday that ends the week this Fitness Age is for. */
+        /** The last day (yesterday) of the 7 days this Fitness Age is for. */
         val weekEnd: LocalDate,
         /** Factors read from the last 7 days because that week had too few readings. */
         val fromLastSevenDays: List<String> = emptyList(),

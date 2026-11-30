@@ -182,6 +182,9 @@ internal enum class Destination(
     LabBook("lab_book", R.string.nav_lab_book, Icons.Filled.HealthAndSafety),
     // Fork: the morning stand-up check's trend screen, reached only from its Today card (no More row).
     StandUp("stand_up", R.string.nav_stand_up, Icons.Filled.AccessibilityNew),
+    // Fork: the Cerebral tab (routine, symptoms and score for blood flow to the brain). A bottom-bar tab,
+    // so it is deliberately absent from [drawerGroups].
+    Cerebral("cerebral", R.string.nav_cerebral, Icons.Filled.Psychology),
     Rhythm("rhythm", R.string.nav_rhythm, Icons.Filled.MonitorHeart),
     AppleHealth("apple_health", R.string.nav_apple_health, Icons.Filled.HealthAndSafety),
 
@@ -682,6 +685,8 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                         // Settings. A normal push returns Back to Today (#1515).
                         onOpenStepsCalibration = { nav.navigate(Destination.StepsCalibration.route) },
                         onOpenSleep = { nav.navigateTopLevel(Destination.Sleep.route) },
+                        // Fork: the Cerebral score sits in the hero where Rest (sleep) was; tapping it switches tab.
+                        onOpenCerebral = { nav.selectTab(Destination.Cerebral.route) },
                         // Optional Coupled view card (task #43): a normal push so back returns to Today.
                         onOpenCoupled = { nav.navigate(Destination.CoupledView.route) },
                         // #1862: the Coach launcher hands off here. Without this the sheet's buttons
@@ -794,6 +799,16 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                 composable(Destination.InsightsHub.route) { InsightsHubScreen(viewModel) }
                 composable(Destination.LabBook.route) { LabBookScreen(viewModel) }
                 composable(Destination.StandUp.route) { StandUpScreen(viewModel) }
+                composable(Destination.Cerebral.route) {
+                    CerebralScreen(
+                        vm = viewModel,
+                        onOpenStandUp = { nav.navigate(Destination.StandUp.route) },
+                        onOpenCoach = { prompt ->
+                            if (prompt != null) CoachHandoff.pendingPrompt = prompt
+                            nav.navigateTopLevel(Destination.Coach.route)
+                        },
+                    )
+                }
                 composable(Destination.Rhythm.route) {
                     RhythmRoute(viewModel)
                 }
@@ -991,6 +1006,33 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
             )
         }
 
+        // Fork: the floating AI coach button, bottom-END on every screen except More (the workout pill owns
+        // bottom-START). Hidden on the Coach screen itself, while the full-screen workout view is open, and
+        // whenever Coach is switched off. It fades out with the bar while scrolling down, so it never sits
+        // over content the wearer is reading.
+        var showCoachSheet by remember { mutableStateOf(false) }
+        if (BottomBarStyleStore.coachEnabled && current != Destination.More && current != Destination.Coach &&
+            current != Destination.CoachSettings && !(runningWorkout != null && workoutViewShown)
+        ) {
+            CoachFab(
+                onClick = { showCoachSheet = true },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = Metrics.space16, bottom = barHeight + Metrics.space12)
+                    .graphicsLayer { alpha = 1f - collapseState.value },
+            )
+        }
+        if (showCoachSheet) {
+            CoachQuickSheet(
+                onDismiss = { showCoachSheet = false },
+                onSend = { text ->
+                    showCoachSheet = false
+                    if (!text.isNullOrBlank()) CoachHandoff.pendingPrompt = text
+                    nav.navigateTopLevel(Destination.Coach.route)
+                },
+            )
+        }
+
         if (runningWorkout != null && workoutViewShown) {
             Dialog(
                 onDismissRequest = { viewModel.hideWorkoutView() },
@@ -1185,11 +1227,9 @@ internal val barLeadingTabs = listOf(
  */
 internal val barTrailingTabs = listOf(
     BarTab(Destination.Sleep, Icons.Filled.Bedtime, R.string.nav_sleep),
-    // #2218: Coach was promoted to a top-level tab on iOS and this side did not follow, so it sat in
-    // the More list while the comment above claimed the two bars matched. AutoAwesome is the sparkles
-    // glyph iOS uses, and the same one the More row already shows, so the entry a wearer has learned
-    // keeps its face when it moves up.
-    BarTab(Destination.Coach, Icons.Filled.AutoAwesome, R.string.nav_coach),
+    // Fork: Cerebral takes Coach's slot. Coach is reached from the floating button on every screen
+    // except More instead (see [CoachFab]), so it needs no slot of its own.
+    BarTab(Destination.Cerebral, Icons.Filled.Psychology, R.string.nav_cerebral),
 )
 
 /**

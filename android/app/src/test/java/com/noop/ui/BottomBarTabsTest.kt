@@ -27,11 +27,11 @@ class BottomBarTabsTest {
         assertTrue("a bar tab must not also appear in the More sheet, found $both", both.isEmpty())
     }
 
-    /** Matching iOS: Today, Trends, Sleep, Coach, then More, which the bar appends itself. */
+    /** Fork: Cerebral takes Coach's slot (Coach is the floating button), then More, which the bar appends itself. */
     @Test
-    fun theBarCarriesTheSameFourNamedTabsAsIOS() {
+    fun theBarCarriesTheNamedTabs() {
         assertEquals(
-            listOf(Destination.Today, Destination.Nutrition, Destination.Workouts, Destination.Sleep, Destination.Coach),
+            listOf(Destination.Today, Destination.Nutrition, Destination.Workouts, Destination.Sleep, Destination.Cerebral),
             barTabs.map { it.dest },
         )
     }

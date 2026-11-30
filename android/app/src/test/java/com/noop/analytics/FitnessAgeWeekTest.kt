@@ -10,11 +10,10 @@ import org.junit.Test
 class FitnessAgeWeekTest {
     private fun d(s: String) = LocalDate.parse(s)
 
-    @Test fun weekEndIsTheLastCompleteSaturday() {
-        // 2026-11-28 is a Saturday.
-        assertEquals(d("2026-11-21"), FitnessAgeWeek.weekEnd(d("2026-11-28"))) // Saturday itself is not complete yet
-        assertEquals(d("2026-11-28"), FitnessAgeWeek.weekEnd(d("2026-11-29"))) // Sunday: the week just ended
-        assertEquals(d("2026-11-28"), FitnessAgeWeek.weekEnd(d("2026-12-04"))) // stays put all week
+    @Test fun weekEndIsYesterdaySoTheWindowRollsDaily() {
+        assertEquals(d("2026-11-27"), FitnessAgeWeek.weekEnd(d("2026-11-28"))) // today is not complete yet
+        assertEquals(d("2026-11-28"), FitnessAgeWeek.weekEnd(d("2026-11-29")))
+        assertEquals(d("2026-12-03"), FitnessAgeWeek.weekEnd(d("2026-12-04"))) // moves every day
         assertEquals(d("2026-11-22"), FitnessAgeWeek.weekStart(d("2026-11-28")))
     }
 

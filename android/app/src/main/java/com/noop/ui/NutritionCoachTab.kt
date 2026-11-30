@@ -31,6 +31,8 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Coffee
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
@@ -473,6 +475,9 @@ private fun EventCard(ev: NutritionCoach.CoachEvent, onUndo: (NutritionCoach.Coa
         NutritionCoach.EventKind.FOOD_DELETED, NutritionCoach.EventKind.WATER_DELETED -> Icons.Filled.Delete
         NutritionCoach.EventKind.WATER_ADDED -> Icons.Filled.WaterDrop
         NutritionCoach.EventKind.CAFFEINE_ADDED -> Icons.Filled.Coffee
+        NutritionCoach.EventKind.SYMPTOM_ADDED -> Icons.Filled.Psychology
+        NutritionCoach.EventKind.SYMPTOM_DELETED -> Icons.Filled.Delete
+        NutritionCoach.EventKind.HABIT_TICKED -> Icons.Filled.CheckCircle
     }
     Row(
         Modifier

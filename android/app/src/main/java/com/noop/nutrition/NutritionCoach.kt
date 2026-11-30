@@ -66,7 +66,7 @@ object NutritionCoach {
 
     // ------------------------------------------------------------------ UI model
 
-    enum class EventKind { FOOD_ADDED, FOOD_UPDATED, FOOD_DELETED, WATER_ADDED, WATER_DELETED, CAFFEINE_ADDED }
+    enum class EventKind { FOOD_ADDED, FOOD_UPDATED, FOOD_DELETED, WATER_ADDED, WATER_DELETED, CAFFEINE_ADDED, SYMPTOM_ADDED, SYMPTOM_DELETED, HABIT_TICKED }
 
     /** A change the coach made, shown as a card under its reply with an Undo button. */
     data class CoachEvent(
@@ -78,6 +78,11 @@ object NutritionCoach {
         val after: FoodEntry? = null,
         val water: WaterEntry? = null,
         val caffeineId: String? = null,
+        /** Fork: Cerebral changes. [symptom] for a logged or deleted symptom; [habitDay]/[habitId]/[habitBefore] for a tick or count. */
+        val symptom: com.noop.cerebral.CerebralSymptom? = null,
+        val habitDay: String? = null,
+        val habitId: String? = null,
+        val habitBefore: Int? = null,
         val undone: Boolean = false,
     )
 
@@ -136,6 +141,10 @@ Replies
 - Estimates are estimates; never claim false precision. Don't give medical diagnoses. If something sounds medical, suggest they talk to a professional.
 - Times: the context gives the current local time. Interpret "this morning", "last night" etc. from it, and pass eaten_at when the food wasn't eaten just now.
 - If a message starts with "[Photo taken HH:mm]" (or a date and time), that is when the photo was taken: use it as eaten_at unless the user says otherwise.
+- Cerebral tab: the user tracks a daily routine and symptoms for poor blood flow to the brain (dizziness on standing or walking, ear ringing on escalators or while driving, head heaviness). A <cerebral> block in the context has their 7-day Cerebral score, today's checklist with item ids, recent symptoms with ids, and what moved the score.
+  - When they describe a symptom ("felt dizzy getting up just now", "ears rang on the escalator at 3"), call log_symptom with the type, a severity 1-5 (ask only if you truly can't judge: 1 barely noticeable, 3 had to pause, 5 had to sit or lie down), the trigger if mentioned, and the time. To remove one, use delete_symptom with its id.
+  - When they say they did a routine item ("did my breathing", "had the electrolytes", "two desk resets"), call tick_habit with the item id (or add_desk_resets for desk resets). Never tick the automatic items (water, zone 2, protein, sleep, stand-up check): they fill themselves from Nutrition, recorded workouts, the band and the stand-up check. Workouts are never entered in Cerebral.
+  - When asked about their Cerebral week, use the score breakdown: what helped, what held it back, and any pattern between symptoms and triggers, sleep, water or hard workouts. One or two concrete things to try. This is not a diagnosis; for new, worsening or severe symptoms (fainting, chest pain, one-sided weakness, sudden severe headache) tell them to see a doctor promptly.
 - Meal timing: the user follows a fasting target and an eating plan of three meals and a snack in time windows (in the context). If they ask when or what to eat, use that plan. They have low blood pressure issues: favour smaller meals, moderate refined carbs, and a glass of water before meals. Never give medical advice beyond that; suggest their doctor for anything medical.
 """.trim()
 
@@ -254,7 +263,45 @@ Replies
                 .put("properties", JSONObject().put("from", prop("string", "yyyy-MM-dd")).put("to", prop("string", "yyyy-MM-dd")))
                 .put("required", JSONArray(listOf("from", "to"))))
 
-        return JSONArray(listOf(logFood, updateFood, deleteFood, find, logWater, deleteWater, logCaffeine, summary, labHistory, dayHistory))
+        // Fork: Cerebral tab tools.
+        val logSymptom = JSONObject()
+            .put("name", "log_symptom")
+            .put("description", "Log a symptom in the Cerebral tab. The app records the band's heart rate around that time.")
+            .put("input_schema", JSONObject().put("type", "object")
+                .put("properties", JSONObject()
+                    .put("type", prop("string", "One of dizzy_standing, dizzy_walking, ear_ringing, head_heaviness, twitching, headache, other"))
+                    .put("severity", prop("integer", "1 (barely noticeable) to 5 (had to sit or lie down)"))
+                    .put("trigger", prop("string", "Optional: escalator, elevator, driving, after_sitting, after_exercise, other"))
+                    .put("name", prop("string", "Only for type other: a short name for the symptom"))
+                    .put("note", prop("string", "Optional short note in the user's words"))
+                    .put("at", eatenAt))
+                .put("required", JSONArray(listOf("type", "severity"))))
+        val deleteSymptom = JSONObject()
+            .put("name", "delete_symptom")
+            .put("description", "Delete a logged symptom by id.")
+            .put("input_schema", JSONObject().put("type", "object")
+                .put("properties", JSONObject().put("id", prop("string", "Symptom id from the cerebral context")))
+                .put("required", JSONArray(listOf("id"))))
+        val tickHabit = JSONObject()
+            .put("name", "tick_habit")
+            .put("description", "Tick (or untick) a manual Cerebral checklist item. Not for the automatic items.")
+            .put("input_schema", JSONObject().put("type", "object")
+                .put("properties", JSONObject()
+                    .put("id", prop("string", "Checklist item id from the cerebral context, e.g. breathing, electrolytes, slow_wake"))
+                    .put("done", prop("boolean", "true to tick, false to untick. Default true"))
+                    .put("date", prop("string", "yyyy-MM-dd, omit for today")))
+                .put("required", JSONArray(listOf("id"))))
+        val deskResets = JSONObject()
+            .put("name", "add_desk_resets")
+            .put("description", "Add desk resets to today's count (negative to correct a mistake).")
+            .put("input_schema", JSONObject().put("type", "object")
+                .put("properties", JSONObject()
+                    .put("count", prop("integer", "How many to add, usually 1"))
+                    .put("date", prop("string", "yyyy-MM-dd, omit for today")))
+                .put("required", JSONArray(listOf("count"))))
+
+        return JSONArray(listOf(logFood, updateFood, deleteFood, find, logWater, deleteWater, logCaffeine, summary, labHistory, dayHistory,
+            logSymptom, deleteSymptom, tickHabit, deskResets))
     }
 
     // ------------------------------------------------------------------ images
@@ -386,6 +433,11 @@ Replies
                 slots.joinToString("; ") { "${it.label} ${clock(it.startMin)}-${clock(it.endMin)}" } + "\n")
         }
         sb.append("</app_context>")
+        // Fork: everything in the Cerebral tab, so the coach sees the same score and breakdown the tab shows.
+        runCatching {
+            val st = com.noop.cerebral.CerebralLoader.load(ctx, repo, NutritionCoachSession.activeStrapId)
+            sb.append("\n").append(com.noop.cerebral.CerebralLoader.coachSummary(st))
+        }
         return sb.toString()
     }
 
@@ -558,6 +610,50 @@ Replies
                         val target = NutritionStore.target(ctx, m)
                         "${m.label} ${r(t.value(m))}${if (target > 0) " / ${r(target)}" else ""} ${m.unit}"
                     } + "; food entries ${t.foodCount}" to false
+                }
+                "log_symptom" -> {
+                    val type = com.noop.cerebral.SymptomType.fromKey(input.optString("type")) ?: com.noop.cerebral.SymptomType.OTHER
+                    val sev = input.optInt("severity", 2).coerceIn(1, 5)
+                    val at = parseLocalTime(input.optString("at", "")) ?: (System.currentTimeMillis() / 1000L)
+                    val hr = runCatching { com.noop.cerebral.CerebralLoader.heartRateAround(repo, NutritionCoachSession.activeStrapId, at) }.getOrNull()
+                    val sym = com.noop.cerebral.CerebralStore.addSymptom(ctx, com.noop.cerebral.CerebralStore.newSymptom(
+                        ts = at, type = type, severity = sev,
+                        trigger = input.optString("trigger").takeIf { it.isNotBlank() }?.let { com.noop.cerebral.SymptomTrigger.fromKey(it) },
+                        note = input.optString("note").takeIf { it.isNotBlank() },
+                        customName = input.optString("name").takeIf { it.isNotBlank() },
+                        hrBpm = hr,
+                    ))
+                    events += CoachEvent(kind = EventKind.SYMPTOM_ADDED, title = "Logged ${sym.name.lowercase()}",
+                        detail = "Severity ${sym.severity}/5 · ${fmtTime(sym.ts)}" + (sym.trigger?.let { " · ${it.label.lowercase()}" } ?: "") +
+                            (hr?.let { " · ${it.toInt()} bpm" } ?: ""), symptom = sym)
+                    JSONObject().put("logged_symptom_id", sym.id).put("heart_rate_bpm", hr ?: JSONObject.NULL).toString() to false
+                }
+                "delete_symptom" -> {
+                    val id = input.optString("id", "")
+                    val old = com.noop.cerebral.CerebralStore.deleteSymptom(ctx, id) ?: return "No symptom with id $id" to true
+                    events += CoachEvent(kind = EventKind.SYMPTOM_DELETED, title = "Deleted ${old.name.lowercase()}", detail = "${old.day} ${fmtTime(old.ts)}", symptom = old)
+                    "deleted" to false
+                }
+                "tick_habit" -> {
+                    val habit = com.noop.cerebral.CerebralStore.habitById(ctx, input.optString("id")) ?: return "No checklist item '${input.optString("id")}'" to true
+                    if (habit.isAuto) return "${habit.label} fills in automatically; it can't be ticked" to true
+                    val day = input.optString("date").takeIf { runCatching { LocalDate.parse(it) }.isSuccess } ?: com.noop.cerebral.CerebralStore.todayKey()
+                    val done = if (input.has("done")) input.optBoolean("done", true) else true
+                    val before = com.noop.cerebral.CerebralStore.ticks(ctx, day)[habit.id] ?: 0
+                    if (habit.kind == com.noop.cerebral.HabitKind.COUNTER) com.noop.cerebral.CerebralStore.setCount(ctx, day, habit.id, if (done) before + 1 else 0)
+                    else com.noop.cerebral.CerebralStore.setTick(ctx, day, habit.id, done)
+                    events += CoachEvent(kind = EventKind.HABIT_TICKED, title = (if (done) "Ticked " else "Unticked ") + habit.label.lowercase(),
+                        detail = day, habitDay = day, habitId = habit.id, habitBefore = before)
+                    "ok" to false
+                }
+                "add_desk_resets" -> {
+                    val n = input.optInt("count", 1)
+                    val day = input.optString("date").takeIf { runCatching { LocalDate.parse(it) }.isSuccess } ?: com.noop.cerebral.CerebralStore.todayKey()
+                    val before = com.noop.cerebral.CerebralStore.ticks(ctx, day)["desk_resets"] ?: 0
+                    val now = com.noop.cerebral.CerebralStore.addCount(ctx, day, "desk_resets", n)
+                    events += CoachEvent(kind = EventKind.HABIT_TICKED, title = "Desk resets: $now", detail = day,
+                        habitDay = day, habitId = "desk_resets", habitBefore = before)
+                    JSONObject().put("desk_resets_today", now).toString() to false
                 }
                 else -> "Unknown tool $name" to true
             }
@@ -784,6 +880,11 @@ Replies
             EventKind.WATER_ADDED -> ev.water?.let { NutritionStore.deleteWater(ctx, repo, it.id) != null } ?: false
             EventKind.WATER_DELETED -> ev.water?.let { NutritionStore.restoreWater(ctx, repo, it); true } ?: false
             EventKind.CAFFEINE_ADDED -> ev.caffeineId?.let { CaffeineLogBridge.remove(ctx, it); true } ?: false
+            EventKind.SYMPTOM_ADDED -> ev.symptom?.let { com.noop.cerebral.CerebralStore.deleteSymptom(ctx, it.id) != null } ?: false
+            EventKind.SYMPTOM_DELETED -> ev.symptom?.let { com.noop.cerebral.CerebralStore.addSymptom(ctx, it); true } ?: false
+            EventKind.HABIT_TICKED -> if (ev.habitDay != null && ev.habitId != null) {
+                com.noop.cerebral.CerebralStore.setCount(ctx, ev.habitDay, ev.habitId, ev.habitBefore ?: 0); true
+            } else false
         }
         if (ok) {
             val s = NutritionCoachSession

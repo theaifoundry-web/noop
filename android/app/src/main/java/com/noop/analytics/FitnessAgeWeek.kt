@@ -1,22 +1,19 @@
 package com.noop.analytics
 
 import com.noop.data.DailyMetric
-import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.temporal.TemporalAdjusters
 
 /**
- * Fork: Fitness Age is worked out once a week, from the last COMPLETE week (Sunday to Saturday), so it does
- * not jump with one good or bad night. Every factor is a weekly figure: median resting heart rate and HRV,
+ * Fork: Fitness Age is worked out every day from a rolling window of the last 7 COMPLETE days (ending
+ * yesterday), so it moves daily but does not jump with one good or bad night. Every factor is a 7-day figure: median resting heart rate and HRV,
  * average sleep and steps, the week's cardio-fitness estimate, and the sleep regularity the Sleep score
  * used at the end of that week. The live screen, the coach and the stored weekly value all build their
  * inputs here, so they show one number.
  */
 object FitnessAgeWeek {
 
-    /** The Saturday that ends the last complete week before [today]. On a Saturday that is a week ago. */
-    fun weekEnd(today: LocalDate): LocalDate =
-        today.minusDays(1).with(TemporalAdjusters.previousOrSame(DayOfWeek.SATURDAY))
+    /** The last complete day before [today] (yesterday), which ends the rolling 7-day window. */
+    fun weekEnd(today: LocalDate): LocalDate = today.minusDays(1)
 
     fun weekStart(end: LocalDate): LocalDate = end.minusDays(6)
 

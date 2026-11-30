@@ -68,8 +68,8 @@ internal fun BodyAgeBreakdownCard(
             val rag = when (status) { 0 -> Rag.GREEN; 1 -> Rag.AMBER; else -> Rag.RED }
             val last = extras?.lastScaleAt
             RagTag(rag, if (last == null) "No smart-scale report yet" else "Smart scale: last report ${daysAgo(last, now)}")
-            Text("Updated once a week from weekly averages" + (weekLabel?.let { " (week of $it)" } ?: "") +
-                ". A new scale report counts from the next weekly update. Your blood test is not part of Fitness Age. " +
+            Text("Updated every day from the last 7 full days" + (weekLabel?.let { " ($it)" } ?: "") +
+                ". A new scale report counts from the next day's update. Your blood test is not part of Fitness Age. " +
                 "A wellness estimate from published risk studies, not a medical age.", style = NoopType.caption, color = Palette.textTertiary)
         }
     }

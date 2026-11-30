@@ -712,7 +712,7 @@ private fun FitnessAgeSection(vm: AppViewModel, days: List<DailyMetric>, profile
     var showChecklist by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
-        SectionHeader("Fitness Age", overline = "Weekly", trailing = "± 5 yr")
+        SectionHeader("Fitness Age", overline = "Rolling 7 days", trailing = "± 5 yr")
         val value = fitnessAge
         if (value != null) {
             FitnessAgeHero(
@@ -780,7 +780,7 @@ private fun FitnessAgeSection(vm: AppViewModel, days: List<DailyMetric>, profile
  *  from your habits — NOT a clinical biological age. Recomputes the live best/worst factor for the why. */
 @Composable
 internal fun VitalitySection(vm: AppViewModel, days: List<DailyMetric>, profile: ProfileStore, showHeader: Boolean = true) {
-    // Fork: one Fitness Age everywhere, for the last complete week (see FitnessAgeLive). The stored weekly value is the
+    // Fork: one Fitness Age everywhere, for the last 7 complete days (see FitnessAgeLive). The stored weekly value is the
     // fallback only while the live inputs are too thin (fewer than 3 factors).
     var state by remember { mutableStateOf<FitnessAgeLive.State?>(null) }
     var storedVitality by remember { mutableStateOf<Double?>(null) }
@@ -796,7 +796,7 @@ internal fun VitalitySection(vm: AppViewModel, days: List<DailyMetric>, profile:
     val contributions = s?.contributions.orEmpty()
     if (v != null && ba != null) {
         Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
-            if (showHeader) SectionHeader("Fitness Age", overline = "Weekly", trailing = "± 5 yr")
+            if (showHeader) SectionHeader("Fitness Age", overline = "Rolling 7 days", trailing = "± 5 yr")
             VitalityHero(vitality = v, bodyAge = ba, chronoAge = profile.age, contributions = contributions)
             s?.vo2max?.let { vo2 ->
                 val exp = s.expectedVo2max

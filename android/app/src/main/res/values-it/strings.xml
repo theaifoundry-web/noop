@@ -16,6 +16,7 @@
     <string name="nav_live">In diretta</string>
     <string name="nav_intervals">Intervalli</string>
     <string name="nav_sleep">Sonno</string>
+    <string name="nav_cerebral">Cerebral</string>
     <string name="sleep_status_calculating_title">Calcolo del sonno della scorsa notte…</string>
     <string name="sleep_status_calculating_body">La cronologia della fascia è arrivata. NOOP sta rilevando e analizzando la notte.</string>
     <string name="sleep_status_sync_failed_title">Il sonno della scorsa notte non è stato sincronizzato</string>

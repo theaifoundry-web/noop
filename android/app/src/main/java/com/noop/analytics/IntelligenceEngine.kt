@@ -2199,7 +2199,7 @@ object IntelligenceEngine {
         // ≥3 inputs. Resting HR, sleep duration + regularity, HRV-vs-age-norm, steps, BMI, and the weekly
         // VO₂max estimate against the FRIEND age/sex median (cardiorespiratory fitness is the strongest
         // single mortality predictor of the set, so leaving it out let an unfit wearer read young).
-        // Fork: the last COMPLETE week (Sunday to Saturday), the same window, regularity and inputs the screens
+        // Fork: the last 7 COMPLETE days (rolling, ending yesterday), the same window, regularity and inputs the screens
         // use (FitnessAgeWeek / FitnessAgeLive), so the stored weekly value and the live one are one number.
         // Regularity is the Sleep score's own bed/wake-time measure; the blood test is not part of it.
         val vToday = java.time.LocalDate.ofEpochDay(Math.floorDiv(nowLocalMidnight + tzOffsetSeconds, SECONDS_PER_DAY))

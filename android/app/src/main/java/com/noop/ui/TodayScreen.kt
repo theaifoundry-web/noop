@@ -318,6 +318,8 @@ fun TodayScreen(
     // nested destination Settings uses; other Steps states continue through [onOpenMetric].
     onOpenStepsCalibration: () -> Unit = {},
     onOpenSleep: () -> Unit = {},
+    // Fork: the Cerebral score replaces Rest in the hero; tapping it opens the Cerebral tab.
+    onOpenCerebral: () -> Unit = {},
     // Optional Coupled view card (task #43): a tap-through to the WHOOP-style day screen. Defaulted to a
     // no-op so the call site stays compiling; AppRoot binds it to nav.navigate(CoupledView).
     onOpenCoupled: () -> Unit = {},
@@ -508,6 +510,17 @@ fun TodayScreen(
     // Body profile for the live Effort computation below, age/sex/HR-max-override drive the same
     // StrainScorer call the daily pass uses. Read once like every other Settings-backed value. (#402)
     val profileStore = remember { ProfileStore.from(context) }
+    // Fork: the rolling Cerebral score for the hero, through the same loader the Cerebral tab uses so the
+    // two can never show different numbers. Reloads when anything it reads changes.
+    val cerebralChanges by com.noop.cerebral.CerebralStore.changes.collectAsStateWithLifecycle()
+    val nutritionChangesForCerebral by com.noop.nutrition.NutritionStore.changes.collectAsStateWithLifecycle()
+    val workoutsForCerebral by viewModel.workouts.collectAsStateWithLifecycle()
+    var cerebralScore by remember { mutableStateOf<Double?>(null) }
+    LaunchedEffect(cerebralChanges, nutritionChangesForCerebral, workoutsForCerebral.size) {
+        cerebralScore = runCatching {
+            com.noop.cerebral.CerebralLoader.load(context.applicationContext, viewModel.repo, viewModel.activeStrapId).rolling
+        }.getOrNull()
+    }
 
     // Editable Key-Metrics layout (#251), an ordered list of the enabled tiles, persisted display-only.
     // SharedPreferences isn't reactive, so it's mirrored into local state and re-read when the editor saves.
@@ -1695,7 +1708,8 @@ fun TodayScreen(
                 TodaySection.ADDED_CARDS ->
                     selectedDayOffset == 0 && enabledHostedCards.isNotEmpty()
                 TodaySection.LIGHT_WINDOW -> selectedDayOffset == 0
-                TodaySection.STAND_UP -> selectedDayOffset == 0
+                // Fork: the stand-up check moved to the Cerebral tab.
+                TodaySection.STAND_UP -> false
                 // Fork: Latest Workouts lives on the Workouts tab only (it's in the bottom bar now).
                 TodaySection.WORKOUTS -> false
                 else -> true
@@ -1751,6 +1765,8 @@ fun TodayScreen(
                                         isTodaySelected = selectedDayOffset == 0,
                                     ),
                                     onOpenMetric = onOpenMetric,
+                                    cerebralScore = cerebralScore,
+                                    onCerebralTap = onOpenCerebral,
                                 )
                             }
                             // Honest "why is Effort 0?" caption — only when today's Effort is a real
@@ -3022,6 +3038,9 @@ private fun ScoreHeroRow(
     // Charge keeps `onChargeTap` (its breakdown sheet), which is richer than a trend and has no twin on
     // the iOS liquid Today. Defaulted to a no-op so the ring stays inert where a host does not bind it.
     onOpenMetric: ((String) -> Unit)? = null,
+    // Fork: when [onCerebralTap] is bound, the third ring shows the rolling Cerebral score instead of Rest.
+    cerebralScore: Double? = null,
+    onCerebralTap: (() -> Unit)? = null,
 ) {
     val recovery = day?.recovery
     // Prefer the live in-progress Effort for today, but never BELOW the day's already-earned strain
@@ -3043,7 +3062,7 @@ private fun ScoreHeroRow(
     // Rest one). The ring rendering ignores it: GlowRing springs once to its target and then sits still,
     // so there is no per-frame cost to gate.
     val heroVesselsAnimated =
-        recovery != null || strain != null || restScore != null || lastScoredCharge != null
+        recovery != null || strain != null || restScore != null || lastScoredCharge != null || cerebralScore != null
 
     Box(
         modifier = Modifier
@@ -3154,6 +3173,29 @@ private fun ScoreHeroRow(
                 // REST, sleep composite 0–100. Its fixed-width box also anchors the card-level source badge:
                 // the badge may grow leftward, but its trailing edge always matches the Rest ring.
                 Box(modifier = Modifier.width(col)) {
+                    if (onCerebralTap != null) {
+                    HeroRingColumn(
+                        modifier = Modifier.width(col),
+                        domain = DomainTheme.Rest,
+                        labelOverride = "Cerebral",
+                        onInfo = onCerebralTap,
+                        onRingTap = onCerebralTap,
+                        ringTapLabel = "Open Cerebral",
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            HeroScoreVessel(
+                                fraction = (cerebralScore ?: 0.0) / 100.0,
+                                value = cerebralScore ?: 0.0,
+                                tint = Palette.recoveryColor(cerebralScore ?: 0.0),
+                                diameter = ring,
+                                showsValue = cerebralScore != null,
+                                animated = heroVesselsAnimated,
+                                onTap = onCerebralTap,
+                            )
+                            if (cerebralScore == null) RingNoData(diameter = ring)
+                        }
+                    }
+                    } else
                     HeroRingColumn(
                         modifier = Modifier.width(col),
                         domain = DomainTheme.Rest,
@@ -3246,9 +3288,11 @@ private fun HeroRingColumn(
     // measured against the circle and ellipsised its own explanation mid-word ("strap history still o...")
     // while spilling past the ring's edge.
     caption: String? = null,
+    // Fork: a label that is not a domain's (the Cerebral ring reuses Rest's column).
+    labelOverride: String? = null,
     ring: @Composable () -> Unit,
 ) {
-    val domainLabel = uiString(
+    val domainLabel = labelOverride ?: uiString(
         when (domain) {
             DomainTheme.Charge -> R.string.today_metric_charge
             DomainTheme.Effort -> R.string.today_metric_effort

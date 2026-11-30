@@ -851,7 +851,8 @@ object AnalyticsEngine {
 
         // ── Recovery / Charge ─────────────────────────────────────────────────
         var recovery: Double? = null
-        val hrvVal = avgHRVDaily
+        // Fork: a night the wearer left out of Charge has no HRV to score (see ChargeHrvExclusions).
+        val hrvVal = ChargeHrvExclusions.hrvForCharge(day, avgHRVDaily)
         val rhrVal = restingHRDaily
         val hrvBase = baselines.hrv
         if (hrvVal != null && rhrVal != null && hrvBase != null) {

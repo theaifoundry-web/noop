@@ -222,8 +222,10 @@ object ChargeBaselines {
         val hrvCfg = Baselines.hrvCfg
         val rhrCfg = Baselines.restingHRCfg
         val respCfg = Baselines.respCfg
+        // Fork: nights the wearer left out of Charge are missing nights here, as in the engine's fold.
         val hrvHistory = history(
-            imported.map { it.day to it.avgHrv }, own.map { it.day to it.avgHrv },
+            imported.map { it.day to ChargeHrvExclusions.hrvForCharge(it.day, it.avgHrv) },
+            own.map { it.day to ChargeHrvExclusions.hrvForCharge(it.day, it.avgHrv) },
             anchorDay, hrvCfg, hrvEpoch,
         )
         val rhrHistory = history(

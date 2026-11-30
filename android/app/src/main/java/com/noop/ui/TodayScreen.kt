@@ -5403,8 +5403,8 @@ internal fun ChargeBreakdownSheet(
             ) {
                 // The breakdown self-gates: a calibrating night (empty drivers) renders nothing here, the
                 // Contributors + Readiness below still give an honest read, never a blank sheet.
-                RecoveryDriversSection(chargeBaselines = chargeBaselines, displayDay = displayDay, carriedDay = carriedDay)
-                RecoveryContributorsSection(day = displayDay, carriedDay = carriedDay)
+                RecoveryDriversSection(chargeBaselines = chargeBaselines, displayDay = displayDay, carriedDay = carriedDay, days = days)
+                RecoveryContributorsSection(day = displayDay, carriedDay = carriedDay, days = days)
                 // S4: the SEPARATE Readiness block now lives here behind the Charge-ring tap (today-only,
                 // matching the old inline gate). A one-word read (Push / Maintain / Rest) stays on the hero.
                 if (showReadiness) ReadinessSection(days, carriedDay = carriedDay)
@@ -5519,12 +5519,13 @@ private fun RecoveryDriversSection(
     chargeBaselines: ChargeBaselines.Resolved?,
     displayDay: DailyMetric?,
     carriedDay: DailyMetric? = null,
+    days: List<DailyMetric> = emptyList(),
 ) {
     // Read the row the Charge ring itself reads: today's own when scored, else the carried last-scored
     // day (#543) so the breakdown matches the carried ring instead of vanishing at the rollover. The
     // baselines already carry both recalibration epochs (#2315), applied where they were resolved (#2525).
     val readDay = carriedDay ?: displayDay
-    val drivers = remember(chargeBaselines, readDay) { recoveryChargeDrivers(chargeBaselines, readDay) }
+    val drivers = remember(chargeBaselines, readDay, days) { recoveryChargeDrivers(chargeBaselines, readDay, days) }
     if (drivers.isEmpty()) return
 
     val tier = remember(chargeBaselines, readDay) { chargeConfidenceTier(chargeBaselines, readDay) }
@@ -5678,7 +5679,11 @@ private fun DriverRow(driver: ChargeDriver) {
 // Suppressed entirely until at least one contributor has a value.
 
 @Composable
-private fun RecoveryContributorsSection(day: DailyMetric?, carriedDay: DailyMetric? = null) {
+private fun RecoveryContributorsSection(
+    day: DailyMetric?,
+    carriedDay: DailyMetric? = null,
+    days: List<DailyMetric> = emptyList(),
+) {
     // The row the contributors read from: today's own when it carries recovery, else the carried last
     // scored day (#543) so the bars don't all read "No Data" at the rollover while live HR ticks. The
     // overline stamps "Last night · <date>" when carrying so the prior read isn't passed off as today's.
@@ -5686,7 +5691,11 @@ private fun RecoveryContributorsSection(day: DailyMetric?, carriedDay: DailyMetr
     val hrv = cd?.avgHrv
     val rhr = cd?.restingHr?.toDouble()
     val sleepMin = cd?.totalSleepMin
-    val resp = cd?.respRateBpm
+    // Fork: the breathing rate Charge actually used (ChargeResp): the night's own, or one carried from the
+    // night or two before when the estimator declined this night. A carried one names its night.
+    val respReading = cd?.let { chargeRespReading(it, days) }
+    val resp = respReading?.bpm
+    val respFrom = respReading?.takeIf { cd != null && it.carriedFor(cd.day) }?.let { shortDayLabel(it.day) }
     if (hrv == null && rhr == null && sleepMin == null && resp == null) return
 
     val overline = carriedDay?.let { uiString(R.string.today_recovery_carried, carriedCaption(it.day).localized()) }
@@ -5719,7 +5728,9 @@ private fun RecoveryContributorsSection(day: DailyMetric?, carriedDay: DailyMetr
             // Respiratory, stability around a typical 12–20 rpm span. Deep blue (sleep world).
             ContributorBar(
                 label = uiString(R.string.l10n_today_screen_respiratory_1cd8c175),
-                readout = resp?.let { String.format(Locale.getDefault(), "%.1f rpm", it) } ?: NO_DATA,
+                readout = resp?.let {
+                    String.format(Locale.getDefault(), "%.1f rpm", it) + (respFrom?.let { d -> " · $d" } ?: "")
+                } ?: NO_DATA,
                 fraction = resp?.let { 1.0 - ((it - 12.0) / 8.0) },
                 color = Palette.sleepDeep,
             )

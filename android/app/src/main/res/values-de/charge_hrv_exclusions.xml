@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fork: the per-night "leave this HRV out of Charge" toggle on the HRV readings list. -->
+<resources>
+    <string name="hrv_exclude_hint">Tippe auf eine Nacht, um ihre HRV aus Charge herauszunehmen. Erneut tippen, um sie wieder zu zählen.</string>
+    <string name="hrv_left_out_of_charge">Nicht in Charge</string>
+</resources>

@@ -204,7 +204,7 @@ fun AutoWorkoutNudgeCard(
             sport = AUTO_DETECT_SPORT,
             avgHr = w.avgBpm,
             // Fork: the calories the detail view showed, so the saved row says the same.
-            energyKcal = kcal,
+            energyKcal = kcal?.toDouble(),
         )
         // #214 ROOT CAUSE: save on the ViewModel's scope, NOT the card's. Setting
         // handledThisSession=true removes this card from composition immediately (see the

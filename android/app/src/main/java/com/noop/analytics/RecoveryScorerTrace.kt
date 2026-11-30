@@ -183,7 +183,7 @@ object RecoveryScorerTrace {
         // Renormalization: total surviving weight and the weighted composite z, the SAME math recovery(...)
         // runs to produce the logistic input.
         val totalWeight = terms.sumOf { it.second }
-        val compositeZ = if (totalWeight > 0.0) terms.sumOf { it.first * it.second } / totalWeight else 0.0
+        val compositeZ = if (totalWeight > 0.0) terms.sumOf { it.first.coerceIn(-RecoveryScorer.termZCap, RecoveryScorer.termZCap) * it.second } / totalWeight else 0.0
         lines.add(
             "charge renorm totalWeight=${r2(totalWeight)} compositeZ=${r2(compositeZ)} " +
                 "(z = sum(z*w)/sum(w))",
@@ -212,7 +212,7 @@ object RecoveryScorerTrace {
         // so the delta is exact, not estimated. Mirrors the Swift trace line exactly.
         if (sat.active && score != null && totalWeight > 0.0) {
             val easedZ = terms.withIndex()
-                .sumOf { (i, t) -> (if (i == 0) sat.easedHrvZ else t.first) * t.second } / totalWeight
+                .sumOf { (i, t) -> (if (i == 0) sat.easedHrvZ else t.first).coerceIn(-RecoveryScorer.termZCap, RecoveryScorer.termZCap) * t.second } / totalWeight
             val wouldBe = RecoveryScorer.logisticScore(easedZ)
             lines.add(
                 "charge saturation active hrvZraw=${r2(hrvZRaw)} rhrZ=${r2(rhrZForGuard ?: 0.0)} " +

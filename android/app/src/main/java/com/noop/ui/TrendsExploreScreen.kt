@@ -176,11 +176,6 @@ private val builtInMetrics: List<MetricSpec> = listOf(
         dailyPick = { it.efficiency },
     ),
     MetricSpec(
-        key = "spo2", title = uiString(R.string.l10n_trends_explore_screen_blood_oxygen_a8ad9ff5), unit = "%", category = uiString(R.string.explore_category_health),
-        accent = Palette.metricCyan, higherIsBetter = true, decimals = 0,
-        dailyPick = { it.spo2Pct },
-    ),
-    MetricSpec(
         key = "resp", title = uiString(R.string.l10n_trends_explore_screen_respiratory_rate_3fbb532f), unit = "rpm", category = uiString(R.string.explore_category_health),
         accent = Palette.accent, higherIsBetter = null, decimals = 1,
         dailyPick = { it.respRateBpm },
@@ -305,7 +300,7 @@ fun TrendsExploreScreen(vm: AppViewModel) {
                     seriesSource = src,
                 )
             }
-        builtInMetrics + extras
+        builtInMetrics.filter { it.key != "spo2" } + extras
     }
 
     // Effort display scale (#268) , carried on the selected spec so the Effort column's value + unit

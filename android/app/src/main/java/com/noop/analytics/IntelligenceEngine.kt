@@ -783,7 +783,7 @@ object IntelligenceEngine {
         // null under HABITUAL_MIN_DAYS of history → cold-start: every analyzeDay/sleepEditedDaily call
         // below stays on the overnight-band bonus. The same value threads into both seams so analytics and
         // the Sleep tab resolve to the identical block. Mirrors Swift. (#547)
-        val (habitualMidsleepSec, nightlyHours) = computeHabitualSleep(
+        val (habitualMidsleepSec, nightlyHours, timingConsistency) = computeHabitualSleep(
             repo, importedDeviceId, computedId,
             nowLocalMidnight - maxDays * SECONDS_PER_DAY - StreamReadCap.LOOKBACK_SECONDS, nowSeconds,
             finishedBefore = nowLocalMidnight, offsetSec = tzOffsetSeconds,
@@ -795,7 +795,9 @@ object IntelligenceEngine {
         // window for regularity (a recent-behaviour signal); full history for the need's upper-quartile
         // "unrestricted nights" estimate. Both degrade honestly on thin history (consistency → null →
         // neutral term; need → population default), so cold-start is unchanged. Mirrors Swift.
-        val sleepConsistency = VitalityEngine.sleepConsistency(nightlyHours.takeLast(28))
+        // Fork: consistency is now bed/wake TIMING regularity (SleepTiming) when there are 3+ nights of
+        // times; the old duration-only measure is the fallback.
+        val sleepConsistency = timingConsistency ?: VitalityEngine.sleepConsistency(nightlyHours.takeLast(28))
         // Two spelling differences from Swift, neither of which changes a number: Swift's
         // `AnalyticsEngine.Rest` is Kotlin's top-level `RestScorer` object, and Kotlin's
         // `UserProfile.age` is a Double where Swift's `ProfileStore.age` is already floored whole
@@ -995,10 +997,14 @@ object IntelligenceEngine {
                     // matching the loop's own guard).
                     if (universalSink != null) readOwnerByDay[day] = OwnerRead(cached.owner, cached.hrRows)
                     cached.hrvOverCount?.let { hrvOverCountByDay[day] = it }
-                    nightlyHrvByDay[day] = cached.res.daily.avgHrv
-                    nightlyRhrByDay[day] = cached.res.daily.restingHr?.toDouble()
-                    nightlySkinByDay[day] = cached.res.nightlySkinTempC
-                    nightlyRespByDay[day] = cached.res.daily.respRateBpm
+                    val cachedTsm = cached.res.daily.totalSleepMin
+                    // Fork: a night the wearer left out of Charge is a missing night for the fold.
+                    nightlyHrvByDay[day] = ChargeBaselines.baselineNightValue(
+                        ChargeHrvExclusions.hrvForCharge(day, cached.res.daily.avgHrv), cachedTsm,
+                    )
+                    nightlyRhrByDay[day] = ChargeBaselines.baselineNightValue(cached.res.daily.restingHr?.toDouble(), cachedTsm)
+                    nightlySkinByDay[day] = ChargeBaselines.baselineNightValue(cached.res.nightlySkinTempC, cachedTsm)
+                    nightlyRespByDay[day] = ChargeBaselines.baselineNightValue(cached.res.daily.respRateBpm, cachedTsm)
                     cached.spo2Candidate?.let { spo2CandidateByDay[day] = it }
                     cached.primaryRhr?.let { primarySessionRHRByDay[day] = it }
                     cached.primaryRhrCoverage?.let { primarySessionRHRCoverageByDay[day] = it }
@@ -1416,10 +1422,13 @@ object IntelligenceEngine {
             // Harvest the baseline-independent nightly aggregates (a day with no detected
             // sleep yields null → recorded as a missing night, i.e. skip-and-hold). The raw
             // streams (hr/rr/...) go out of scope here and are freed before the next night.
-            nightlyHrvByDay[day] = res.daily.avgHrv
-            nightlyRhrByDay[day] = res.daily.restingHr?.toDouble()
-            nightlySkinByDay[day] = res.nightlySkinTempC
-            nightlyRespByDay[day] = res.daily.respRateBpm
+            // A nap-only day is a missing night for the baselines ([ChargeBaselines.minBaselineSleepMin]).
+            val tsm = res.daily.totalSleepMin
+            // Fork: a night the wearer left out of Charge is a missing night for the fold.
+            nightlyHrvByDay[day] = ChargeBaselines.baselineNightValue(ChargeHrvExclusions.hrvForCharge(day, res.daily.avgHrv), tsm)
+            nightlyRhrByDay[day] = ChargeBaselines.baselineNightValue(res.daily.restingHr?.toDouble(), tsm)
+            nightlySkinByDay[day] = ChargeBaselines.baselineNightValue(res.nightlySkinTempC, tsm)
+            nightlyRespByDay[day] = ChargeBaselines.baselineNightValue(res.daily.respRateBpm, tsm)
             // #1331 respiratory diagnostic: log each night's breaths/min (or "nil") so a "respiratory not
             // showing" report is explainable from the strap log — a run of nil nights localises when it
             // stopped. Logging only; no scoring change. The Swift twin exists and emits the same line.
@@ -1558,7 +1567,7 @@ object IntelligenceEngine {
         // HRV honours noop.hrvBaselineEpoch; rhr/resp/skin honour noop.recoveryBaselineEpoch, so the manual
         // Recalibrate restarts the whole Charge build-up together. A 0.0 epoch drops nothing.
         val hrvHistory = ChargeBaselines.history(
-            importedNights { it.avgHrv }, ownNights(nightlyHrvByDay), newestDay, hrvCfg, baselineEpoch,
+            importedNights { ChargeHrvExclusions.hrvForCharge(it.day, it.avgHrv) }, ownNights(nightlyHrvByDay), newestDay, hrvCfg, baselineEpoch,
         )
         val rhrHistory = ChargeBaselines.history(
             importedNights { it.restingHr?.toDouble() }, ownNights(nightlyRhrByDay), newestDay, rhrCfg, recoveryEpoch,
@@ -1677,6 +1686,12 @@ object IntelligenceEngine {
             profile, maxHROverride, effortMethod,
         )
 
+        // Fork: breaths/min by night (imported, then own estimates over them) so a night the estimator
+        // declined can carry a reading from the night or two before into Charge (see ChargeResp).
+        val respByDayForCharge = HashMap<String, Double?>()
+        for (row in hist) if (row.respRateBpm != null) respByDayForCharge[row.day] = row.respRateBpm
+        for ((day, v) in nightlyRespByDay) if (v != null) respByDayForCharge[day] = v
+
         for (res in scoredNights) {
             // #299: scope the edits to THIS day before folding. A userEdited row / hand-logged nap belongs
             // to exactly ONE day — the day its night ENDS on, matching the daily's end-day bucket
@@ -1692,7 +1707,10 @@ object IntelligenceEngine {
                 res, dayEditedRows, tzOffsetSeconds, habitualMidsleepSec,
                 physiologicalSteps, computedId, restRows,
             )
-            val daily = recomputeRecoveryDaily(editedDaily, res.nightlySkinTempC, baselines2)
+            val respForCharge = ChargeResp.resolve(
+                editedDaily.day, HashMap(respByDayForCharge).apply { put(editedDaily.day, editedDaily.respRateBpm) },
+            )?.bpm
+            val daily = recomputeRecoveryDaily(editedDaily, res.nightlySkinTempC, baselines2, respForCharge)
             val recovery = daily.recovery
             val skinTempDevC = daily.skinTempDevC
             // Charge term-breakdown trace (Test Centre Group G): only when the Recovery test mode is on
@@ -1701,35 +1719,15 @@ object IntelligenceEngine {
             // `recovery` written above is unchanged. Zero cost when off (the sink stays null, this branch
             // is skipped, recoveryTraceLines is never built). Mirrors the Swift recoveryTraceActive wiring.
             if (recoveryTraceSink != null) {
-                for (line in recoveryTraceLines(daily, baselines2)) recoveryTraceSink(line)
+                for (line in recoveryTraceLines(daily, baselines2, respForCharge)) recoveryTraceSink(line)
             }
-            RestScorer.restFromDaily(daily)?.let { rest ->
-                restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "sleep_performance", value = rest))
-            }
-            // #103: persist the SpO₂ candidate @82 nightly mean to metricSeries as "spo2_candidate" so the
-            // Blood Oxygen tile can surface it as a "strap estimate (unverified)" fallback when the toggle
-            // is ON. Written under the "-noop" computed device ID, never to `spo2Pct`.
-            spo2CandidateByDay[daily.day]?.let { cand ->
-                restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "spo2_candidate", value = cand.toDouble()))
-            }
-            // #1118: persist the HRV over-count flag (1/0) so the HRV card can mark an over-counted 4.0
-            // night's reading "unverified" until the two-channel de-dup lands. 0 written on a clean night
-            // (not just absent) so a night that flips clean on re-score clears its prior flag.
-            hrvOverCountByDay[daily.day]?.let { oc ->
-                restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "hrv_rr_overcount", value = if (oc) 1.0 else 0.0))
-            }
-            // #1169 shadow metric: the primary-session mean RHR, stored beside the shipped floor
-            // (daily.restingHr) under the "-noop" computed ID. Instrumentation only — never shown, never
-            // scored — for later mean-vs-floor evaluation from exports.
-            primarySessionRHRByDay[daily.day]?.let { v ->
-                restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "rhr_primary_session", value = v))
-            }
-            // #1169: its coverage inputs beside the mean — valid-sample count + primary-session duration (s)
-            // — so a thin-coverage night can be down-weighted in the later holdout. Raw inputs, not a fraction.
-            primarySessionRHRCoverageByDay[daily.day]?.let { cov ->
-                restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "rhr_primary_session_valid_samples", value = cov.validSamples.toDouble()))
-                restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "rhr_primary_session_duration_s", value = cov.durationSec))
-            }
+            // Fork: the night's metricSeries rows (Rest inputs + score, SpO2 candidate, HRV over-count, the
+            // #1169 shadow RHR) are built in addNightSeriesRows, kept out of this method's JVM size budget.
+            addNightSeriesRows(
+                restRows, computedId, daily, res.preSleepHr, sleepConsistency, sleepNeedHours,
+                spo2CandidateByDay[daily.day], hrvOverCountByDay[daily.day],
+                primarySessionRHRByDay[daily.day], primarySessionRHRCoverageByDay[daily.day],
+            )
 
             out.add(
                 Computed(
@@ -1929,6 +1927,9 @@ object IntelligenceEngine {
                     } else {
                         source
                     }
+                if (RestInputs.get(w.day) == null) {
+                    RestInputs.put(w.day, RestInputs.Inputs(sleepConsistency, sleepNeedHours, null, null))
+                }
                 RestScorer.restFromDaily(scored)?.let { rest ->
                     restRows.add(MetricSeriesRow(deviceId = computedId, day = w.day, key = "sleep_performance", value = rest))
                 }
@@ -2099,6 +2100,56 @@ object IntelligenceEngine {
         return out to healDropped.size
     }
 
+    /**
+     * One scored night's metricSeries rows, appended to [restRows] in the order analyzeRecentOnCpu used to
+     * write them inline: the fork's Rest inputs and Rest score, the #103 SpO2 candidate, the #1118 HRV
+     * over-count flag, and the #1169 primary-session resting HR with its coverage. Extracted to keep
+     * analyzeRecentOnCpu inside its instrumented size budget (IntelligenceEngineJacocoBudgetTest).
+     */
+    private fun addNightSeriesRows(
+        restRows: MutableList<MetricSeriesRow>,
+        computedId: String,
+        daily: DailyMetric,
+        preSleepHr: Double?,
+        sleepConsistency: Double?,
+        sleepNeedHours: Double?,
+        spo2Candidate: Int?,
+        hrvOverCount: Boolean?,
+        primaryRhr: Double?,
+        primaryCoverage: PrimarySessionRestingHR.Coverage?,
+    ) {
+        // Fork: store this night's extra Rest inputs so every screen recomputes the same score.
+        val restIn = RestInputs.Inputs(
+            consistency = sleepConsistency,
+            needHours = sleepNeedHours,
+            windDown = SleepTiming.windDownCredit(preSleepHr, daily.restingHr?.toDouble()),
+            preSleepHr = preSleepHr,
+        )
+        RestInputs.put(daily.day, restIn)
+        restRows.addAll(RestInputs.rows(computedId, daily.day, restIn))
+        RestScorer.restFromDaily(daily)?.let { rest ->
+            restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "sleep_performance", value = rest))
+        }
+        // #103: the SpO2 candidate @82 nightly mean, written under the "-noop" computed id as "spo2_candidate"
+        // (a "strap estimate (unverified)" fallback for the Blood Oxygen tile), never to `spo2Pct`.
+        spo2Candidate?.let { cand ->
+            restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "spo2_candidate", value = cand.toDouble()))
+        }
+        // #1118: the HRV over-count flag (1/0); 0 on a clean night so a night that flips clean clears it.
+        hrvOverCount?.let { oc ->
+            restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "hrv_rr_overcount", value = if (oc) 1.0 else 0.0))
+        }
+        // #1169 shadow metric: the primary-session mean RHR beside the shipped floor. Instrumentation only.
+        primaryRhr?.let { v ->
+            restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "rhr_primary_session", value = v))
+        }
+        // #1169: its coverage inputs (valid-sample count + primary-session duration in seconds).
+        primaryCoverage?.let { cov ->
+            restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "rhr_primary_session_valid_samples", value = cov.validSamples.toDouble()))
+            restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "rhr_primary_session_duration_s", value = cov.durationSec))
+        }
+    }
+
     private suspend fun persistFitnessVitalityAndSteps(
         repo: WhoopRepository,
         dailies: List<DailyMetric>,
@@ -2122,12 +2173,10 @@ object IntelligenceEngine {
         // AnalysisPhaseMarks for why Android stops here and Swift does not.
         val postLoop = AnalysisPhaseMarks()
         // ── Fitness Age (Phase 2) , weekly, keyed to the week's Saturday ──
-        val fa7 = dailies.sortedBy { it.day }.takeLast(7)
-        val faRHRs = fa7.mapNotNull { it.restingHr }.map { it.toDouble() }
         // Gate + compute Fitness Age on the UNION of the pre-rewrite persisted history and THIS pass's
         // fresh scores (by day, fresh wins) , so an RHR night counts whether it survives in the store OR was
         // just scored, whether it sits under this id or a re-added strap's sibling id, or came from an
-        // import. Kept SEPARATE from `fa7` so Vitality (below), which already computes, is untouched. The
+        // import. Vitality (below) takes its week from the same union. The
         // gate + compute live in [fitnessAgeRows] so the manual "refresh Fitness Age" button applies the
         // SAME rule (no drift).
         val faGateByDay = LinkedHashMap<String, DailyMetric>()
@@ -2141,27 +2190,32 @@ object IntelligenceEngine {
         if (faPts.isNotEmpty()) {
             repo.upsertMetricSeriesWithProvenance(
                 rows = faPts,
-                provenance = vo2MaxProvenance(faPts, profile.waistCm, computedId),
+                provenance = vo2MaxProvenance(faPts, profile.waistCm, computedId, profile.weightKg, profile.heightCm),
             )
         }
 
         // ── Vitality / Body Age (Phase 7) , weekly, keyed to the week's Saturday ──
         // Roll the last 7 days' wearable signals into the mortality-hazard model; VitalityEngine gates on
-        // ≥3 inputs. VO₂max is omitted (fitness is Fitness Age's headline); Vitality leans on resting HR,
-        // sleep duration + regularity, HRV-vs-age-norm, and steps.
-        val vNights = fa7.mapNotNull { it.totalSleepMin }.map { it / 60.0 }.filter { it > 0 }
-        val vHRVs = fa7.mapNotNull { it.avgHrv }
-        val vSteps = fa7.mapNotNull { it.steps }.map { it.toDouble() }
-        val vInputs = VitalityEngine.Inputs(
-            chronoAge = profile.age,
-            restingHR = if (faRHRs.isEmpty()) null else medianOfDoubles(faRHRs),
-            sleepHours = if (vNights.isEmpty()) null else vNights.average(),
-            sleepConsistency = VitalityEngine.sleepConsistency(vNights),
-            rmssd = if (vHRVs.isEmpty()) null else medianOfDoubles(vHRVs),
-            rmssdNorm = VitalityEngine.rmssdNorm(profile.age),
-            steps = if (vSteps.isEmpty()) null else vSteps.average())
+        // ≥3 inputs. Resting HR, sleep duration + regularity, HRV-vs-age-norm, steps, BMI, and the weekly
+        // VO₂max estimate against the FRIEND age/sex median (cardiorespiratory fitness is the strongest
+        // single mortality predictor of the set, so leaving it out let an unfit wearer read young).
+        // Fork: the last COMPLETE week (Sunday to Saturday), the same window, regularity and inputs the screens
+        // use (FitnessAgeWeek / FitnessAgeLive), so the stored weekly value and the live one are one number.
+        // Regularity is the Sleep score's own bed/wake-time measure; the blood test is not part of it.
+        val vToday = java.time.LocalDate.ofEpochDay(Math.floorDiv(nowLocalMidnight + tzOffsetSeconds, SECONDS_PER_DAY))
+        val vEnd = FitnessAgeWeek.weekEnd(vToday)
+        // Fork: a factor with fewer than 3 readings that week uses the last 7 days (FitnessAgeWeek.build).
+        val vDays = faGateByDay.values.toList()
+        val vEndSec = (vEnd.plusDays(1).toEpochDay() * SECONDS_PER_DAY) - tzOffsetSeconds - 1
+        val vInputs = FitnessAgeWeek.build(
+            week = FitnessAgeWeek.daysIn(vDays, vEnd), recent = FitnessAgeWeek.lastSevenDays(vDays, vToday),
+            end = vEnd, recentEnd = vToday, age = profile.age, sex = profile.sex,
+            bmi = VitalityEngine.bmiOrNull(profile.weightKg, profile.heightCm),
+            vo2For = { d -> weeklyVo2max(d, profile) },
+            regularityByDay = vDays.mapNotNull { d -> RestInputs.get(d.day)?.consistency?.let { d.day to it } }.toMap(),
+            extras = BodyExtrasLoader.load(repo, vEndSec, profile.heightCm, profile.sex, profile.age)).inputs
         VitalityEngine.compute(vInputs)?.let { vRes ->
-            val satKey = saturdayKeyOnOrBefore(newestDay)
+            val satKey = vEnd.toString()
             repo.upsertMetricSeries(listOf(
                 MetricSeriesRow(deviceId = computedId, day = satKey, key = "vitality", value = vRes.vitality),
                 MetricSeriesRow(deviceId = computedId, day = satKey, key = "body_age", value = vRes.bodyAge)))
@@ -2377,8 +2431,15 @@ object IntelligenceEngine {
      * sleep / strain / workout / RSA pipeline. Mirrors the recovery gate in
      * AnalyticsEngine.analyzeDay exactly (null on missing HRV/RHR or an unusable HRV baseline).
      */
-    private fun recomputeRecovery(daily: DailyMetric, baselines: ProfileBaselines): Double? {
-        val hrvVal = daily.avgHrv ?: return null
+    private fun recomputeRecovery(
+        daily: DailyMetric,
+        baselines: ProfileBaselines,
+        // Fork: the breathing rate ChargeResp resolved (the night's own, or a carried one); defaults to
+        // the night's own so a caller without the history scores exactly as before.
+        respForCharge: Double? = daily.respRateBpm,
+    ): Double? {
+        // Fork: a night the wearer left out of Charge has no HRV to score, so no Charge (see ChargeHrvExclusions).
+        val hrvVal = ChargeHrvExclusions.hrvForCharge(daily.day, daily.avgHrv) ?: return null
         val rhrVal = daily.restingHr ?: return null
         val hrvBase = baselines.hrv ?: return null
         // Charge enrichment: feed the Rest COMPOSITE (÷100) as the sleep-quality term instead of raw
@@ -2388,7 +2449,7 @@ object IntelligenceEngine {
         return RecoveryScorer.recovery(
             hrv = hrvVal,
             rhr = rhrVal.toDouble(),
-            resp = daily.respRateBpm, // term drops + renormalizes when null / no usable baseline
+            resp = respForCharge, // term drops + renormalizes when null / no usable baseline
             hrvBaseline = hrvBase,
             rhrBaseline = baselines.restingHR,
             respBaseline = baselines.resp,
@@ -2403,12 +2464,13 @@ object IntelligenceEngine {
      */
     internal fun recomputeRecoveryDaily(
         daily: DailyMetric, nightlySkinTempC: Double?, baselines: ProfileBaselines,
+        respForCharge: Double? = daily.respRateBpm,
     ): DailyMetric {
         val input = daily.copy(
             skinTempDevC = recomputeSkinTempDev(nightlySkinTempC, baselines.skinTemp),
             skinTempC = nightlySkinTempC,
         )
-        return input.copy(recovery = recomputeRecovery(input, baselines))
+        return input.copy(recovery = recomputeRecovery(input, baselines, respForCharge))
     }
 
     /** One day's source-only (daily-aggregate) recovery output, keyed by day. Mirrors Swift WatchScoredDay. */
@@ -2481,8 +2543,12 @@ object IntelligenceEngine {
      * when the Recovery test mode is on, so it costs nothing when the mode is off. Mirrors the Swift
      * recoveryTraceLines.
      */
-    private fun recoveryTraceLines(daily: DailyMetric, baselines: ProfileBaselines): List<String> {
-        val hrvVal = daily.avgHrv
+    private fun recoveryTraceLines(
+        daily: DailyMetric,
+        baselines: ProfileBaselines,
+        respForCharge: Double? = daily.respRateBpm,
+    ): List<String> {
+        val hrvVal = ChargeHrvExclusions.hrvForCharge(daily.day, daily.avgHrv)
         val rhrVal = daily.restingHr
         val hrvBase = baselines.hrv
         if (hrvVal == null || rhrVal == null || hrvBase == null) {
@@ -2494,7 +2560,7 @@ object IntelligenceEngine {
         val (_, trace) = RecoveryScorerTrace.recoveryTrace(
             hrv = hrvVal,
             rhr = rhrVal.toDouble(),
-            resp = daily.respRateBpm,
+            resp = respForCharge,
             hrvBaseline = hrvBase,
             rhrBaseline = baselines.restingHR,
             respBaseline = baselines.resp,
@@ -2573,7 +2639,7 @@ object IntelligenceEngine {
         windowEnd: Long,
         finishedBefore: Long,
         offsetSec: Long,
-    ): Pair<Long?, List<Double>> {
+    ): Triple<Long?, List<Double>, Double?> {
         val imported = repo.sleepSessionsForDevice(importedId, windowStart, windowEnd, 4000)
         val computed = repo.sleepSessionsForDevice(computedId, windowStart, windowEnd, 4000)
         // #899: collapse overlapping timebase-shifted duplicates BEFORE the learner sees the history.
@@ -2591,6 +2657,7 @@ object IntelligenceEngine {
         // TST). Efficiency is 0..1 (post the v26 unit-heal); a rare null main night falls back to a
         // typical 0.9. Byte-identical to the Swift twin, same operation order.
         val longestByDay = HashMap<String, Pair<Long, Double>>()   // dayKey -> (span, tstHours)
+        val timesByDay = HashMap<String, Pair<Long, Long>>()        // fork: dayKey -> (onset, wake) of that block
         val blocks = merged.mapNotNull { s ->
             val start = s.effectiveStartTs
             val end = s.endTs
@@ -2603,6 +2670,7 @@ object IntelligenceEngine {
                 if (span > (longestByDay[dayKey]?.first ?: 0L)) {
                     val eff = s.efficiency?.takeIf { it > 0.0 && it <= 1.0 } ?: 0.9
                     longestByDay[dayKey] = span to (span.toDouble() / 3600.0 * eff)
+                    timesByDay[dayKey] = start to end
                 }
                 SleepStageTotals.HistoryBlock(start, end, dayKey)
             }
@@ -2610,7 +2678,13 @@ object IntelligenceEngine {
         val midsleep = SleepStageTotals.habitualMidsleepSec(blocks, offsetSec)
         // Chronological (day-key string sort == date order) so a recent-window suffix is well-defined.
         val nightlyHours = longestByDay.keys.sorted().mapNotNull { longestByDay[it]?.second }
-        return midsleep to nightlyHours
+        // Fork: bed and wake clock times of the main block, last 28 nights, for timing regularity.
+        // Only blocks of 3 h or more count as a main night.
+        fun localMin(ts: Long): Int = ((((ts + offsetSec) % 86_400L) + 86_400L) % 86_400L / 60L).toInt()
+        val recent = timesByDay.keys.sorted().takeLast(28).mapNotNull { timesByDay[it] }
+            .filter { (a, b) -> b - a >= 3 * 3_600L }
+        val timing = SleepTiming.timingConsistency(recent.map { localMin(it.first) }, recent.map { localMin(it.second) })
+        return Triple(midsleep, nightlyHours, timing)
     }
 
     /**
@@ -2726,20 +2800,40 @@ object IntelligenceEngine {
             age = profile.age, sex = profile.sex,
             restingHR = medianOfDoubles(rhrs),
             paIndex = FitnessAgeEngine.physicalActivityIndexFromStrain(strains.size, meanStrain),
-            waistCm = waist) ?: return emptyList()
+            waistCm = waist,
+            // DailyMetric.restingHr is the SLEEPING resting HR; the Nes reference is awake + seated.
+            restingHRIsSleeping = true) ?: return emptyList()
         val rows = mutableListOf(MetricSeriesRow(deviceId = computedId, day = satKey, key = "fitness_age", value = res.fitnessAge))
-        // #1391: offer a VO₂max even without a waist. res.vo2max is the Nes 2011 waist-based estimate (null
-        // when no waist is set). Fall back to the Uth 2004 HR-ratio estimate (15.3·HRmax/RHR — waist-free,
-        // the SAME formula the calorie path already uses), so any user past the age+RHR fitness-age gate gets
-        // a (rougher) VO₂max instead of a blank. HRmax via the shared Tanaka estimator (no HR history here →
-        // age-predicted); RHR = the same median the Nes value used. Both persist under "vo2max_est"; the card
-        // labels it "Estimated". Mirrors the Swift twin.
-        val vo2: Double? = res.vo2max ?: run {
-            val hrmax: Double = StrainScorer.estimateHRmax(emptyList<Double>(), profile.age).first
-            Calories.vo2maxFor(hrmax, medianOfDoubles(rhrs))
-        }
+        // #1391: a VO₂max is offered with or without a waist, from the ONE resolver [weeklyVo2max] that Body
+        // Age reads too: Nes 2011 with a waist, else Jackson 1990 (BMI + activity), else the Uth HR ratio.
+        // Persists under "vo2max_est"; the card labels it "Estimated". Mirrors the Swift twin.
+        val vo2: Double? = weeklyVo2max(gateDays, profile)
         if (vo2 != null) rows.add(MetricSeriesRow(deviceId = computedId, day = satKey, key = "vo2max_est", value = vo2))
         return rows
+    }
+
+    /**
+     * The weekly VO₂max estimate for [gateDays] (the same last-7 the Fitness Age gate reads), or null with
+     * no resting-HR night or no age. Estimator per [Vo2MaxEstimator.forProfile]: Nes 2011 with a waist,
+     * Jackson 1990 non-exercise BMI model with height + weight, else Uth 2004. Every branch reads the
+     * SEATED-EQUIVALENT resting HR (the nightly value is a sleeping rate). Shared by the stored
+     * `vo2max_est`, the Body Age headline and its breakdown so the three cannot disagree.
+     */
+    fun weeklyVo2max(gateDays: List<DailyMetric>, profile: UserProfile): Double? {
+        val rhrs = gateDays.mapNotNull { it.restingHr }.map { it.toDouble() }
+        if (rhrs.isEmpty() || profile.age <= 0) return null
+        val rhr = FitnessAgeEngine.seatedEquivalentRhr(medianOfDoubles(rhrs))
+        val strains = gateDays.mapNotNull { it.strain }.filter { it >= 30.0 }
+        val meanStrain = if (strains.isEmpty()) 0.0 else strains.average()
+        val pai = FitnessAgeEngine.physicalActivityIndexFromStrain(strains.size, meanStrain)
+        return when (Vo2MaxEstimator.forProfile(profile.waistCm, profile.weightKg, profile.heightCm)) {
+            Vo2MaxEstimator.NES -> FitnessAgeEngine.estimateVO2max(profile.age, profile.sex, profile.waistCm, rhr, pai)
+            Vo2MaxEstimator.JACKSON -> FitnessAgeEngine.estimateVO2maxJackson(
+                profile.age, profile.sex, FitnessAgeEngine.bmi(profile.weightKg, profile.heightCm),
+                FitnessAgeEngine.paRatingFromPaIndex(pai))
+            Vo2MaxEstimator.UTH -> Calories.vo2maxFor(
+                StrainScorer.estimateHRmax(emptyList<Double>(), profile.age).first, rhr)
+        }?.coerceAtLeast(10.0)
     }
 
     /** Method metadata for a newly computed VO₂max point. Empty when [rows] contains no VO₂max value.
@@ -2747,13 +2841,14 @@ object IntelligenceEngine {
      *  profile because changing/removing a waist is a legitimate transition between estimators. */
     fun vo2MaxProvenance(
         rows: List<MetricSeriesRow>, waistCm: Double, computedId: String,
+        weightKg: Double = 0.0, heightCm: Double = 0.0,
     ): List<ScoreInputProvenanceRow> = rows.firstOrNull { it.key == "vo2max_est" }?.let { point ->
         listOf(
             ScoreInputProvenanceRow(
                 deviceId = computedId,
                 day = point.day,
                 key = point.key,
-                sourceId = Vo2MaxEstimator.forWaistCm(waistCm).provenanceId,
+                sourceId = Vo2MaxEstimator.forProfile(waistCm, weightKg, heightCm).provenanceId,
             ),
         )
     }.orEmpty()
@@ -2778,7 +2873,7 @@ object IntelligenceEngine {
         if (rows.isNotEmpty()) {
             repo.upsertMetricSeriesWithProvenance(
                 rows = rows,
-                provenance = vo2MaxProvenance(rows, profile.waistCm, computedId),
+                provenance = vo2MaxProvenance(rows, profile.waistCm, computedId, profile.weightKg, profile.heightCm),
             )
         }
         return rows.isNotEmpty()

@@ -306,6 +306,8 @@ fun TodayScreen(
     // destinations. Defaulted to no-ops so the call site stays compiling; AppRoot binds them to nav.navigate(...)
     // like onOpenHydration.
     onOpenStress: () -> Unit = {},
+    // Fork: the morning stand-up card opens its own trend screen.
+    onOpenStandUp: () -> Unit = {},
     onOpenHealth: () -> Unit = {},
     // Every metric/vital card (HRV, Resting HR, Respiratory, SpO₂, Skin Temp, Fitness age, Vitality, Steps,
     // Calories) opens ITS OWN focused detail trend, not the shared Health hub (2026-07-03: cards were
@@ -510,6 +512,8 @@ fun TodayScreen(
     // Editable Key-Metrics layout (#251), an ordered list of the enabled tiles, persisted display-only.
     // SharedPreferences isn't reactive, so it's mirrored into local state and re-read when the editor saves.
     var showMetricsEditor by remember { mutableStateOf(false) }
+    // Fork: one-time tidy of saved layouts so Today stops repeating the same numbers (runs before any read).
+    remember { ForkLayoutTidy.runOnce(context); true }
     var enabledKeyMetrics by remember { mutableStateOf(KeyMetricPrefs.enabled(context)) }
     // Detailed Key-Metrics tiles (squarer + trend graph), set from the same editor, plus the chosen
     // trend window (1 week / 2 weeks / 1 month) the detailed graphs cover.
@@ -579,6 +583,23 @@ fun TodayScreen(
     var fitnessAgeToday by remember { mutableStateOf(viewModel.todayFitnessAgeCache) }
     var vo2maxToday by remember { mutableStateOf(viewModel.todayVo2maxCache) }
     var vitalityToday by remember { mutableStateOf(viewModel.todayVitalityCache) }
+    // Fork: today's daytime stress (mean of scored waking hours + how many), so the Stress card shows the
+    // SAME resolved number as the Stress screen (StressToday.resolve) instead of the morning-only read.
+    // todayCurve is memoised on today's HR fingerprint, so this costs nothing while HR is unchanged.
+    var stressDaytime by remember { mutableStateOf<Pair<Double?, Int>?>(null) }
+    val stressDayLifecycle = LocalLifecycleOwner.current
+    LaunchedEffect(viewModel.activeStrapId, stressDayLifecycle) {
+        stressDayLifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                StressWidgetProducer.todayCurve(
+                    viewModel.repo,
+                    viewModel.activeStrapId,
+                    personalBaseline = NoopPrefs.stressPersonalBaseline(context),
+                )?.let { stressDaytime = it.dayMean to it.scoredHours }
+                delay(StressWidgetProducer.RESCORE_INTERVAL_MS)
+            }
+        }
+    }
     LaunchedEffect(days) {
         // #849 re-mount guard: skip the whole-history scan when `days` is content-identical to the last load
         // (data class hashCode is a stable structural signature). The marker + cached values live on the
@@ -611,8 +632,11 @@ fun TodayScreen(
                 StressModel.build(days, stored)?.score
             }
         }.getOrNull()
+        // Fork: the single live Fitness Age (same number Health shows), stored value only as a fallback.
         fitnessAgeToday = runCatching {
-            viewModel.repo.latestMetricComputedUnion(viewModel.activeStrapId, "fitness_age")?.value
+            FitnessAgeLive.load(viewModel, days, ProfileStore.from(context.applicationContext)).result?.bodyAge
+        }.getOrNull() ?: runCatching {
+            viewModel.repo.latestMetricComputedUnion(viewModel.activeStrapId, "body_age")?.value
         }.getOrNull()
         vo2maxToday = runCatching {
             viewModel.repo.latestMetricComputedUnion(viewModel.activeStrapId, "vo2max_est")?.value
@@ -741,8 +765,14 @@ fun TodayScreen(
     // The day's Effort/strain (0..100) drives the goal's effort bump. Prefer the live in-progress Effort
     // for today (floored at the stored value, mirroring the Effort gauge) so the goal reflects a hard day
     // as it accrues; null leaves the bump at 0. Computed below where liveTodayStrain is in scope.
-    val hydrationGoalMl = remember(displayMetric, profileStore) {
-        if (!hydrationEnabled) 0 else HydrationGoal.dailyGoalMl(profileStore.sex, displayMetric?.strain)
+    // Fork: when a water target is set on the Nutrition screen, the Today card uses that same target so
+    // the two never disagree; otherwise it keeps the built-in sex + effort goal.
+    val nutritionChanges by com.noop.nutrition.NutritionStore.changes.collectAsStateWithLifecycle()
+    val hydrationGoalMl = remember(displayMetric, profileStore, nutritionChanges) {
+        val nutritionTarget = com.noop.nutrition.NutritionStore.target(context, com.noop.nutrition.NutrientMetric.WATER)
+        if (!hydrationEnabled) 0
+        else if (nutritionTarget > 0) nutritionTarget.toInt()
+        else HydrationGoal.dailyGoalMl(profileStore.sex, displayMetric?.strain)
     }
 
     // "How your scores work" guide, opened from the per-score ⓘ affordances and the one-time
@@ -762,16 +792,8 @@ fun TodayScreen(
     // #1694: the Latest-Workouts tile that was tapped. Held HERE, not inside the section: the Today
     // sections are LazyColumn items, and a disposed item would take an open sheet down with it.
     var selectedWorkoutRow by remember { mutableStateOf<WorkoutRow?>(null) }
-    // LIVE SESSIONS (beta, default ON): the "Start session" entry under the hero + its full-screen Dialog
-    // (the same presentation the live-workout overlay / Charge breakdown use — deliberately NOT a nav
-    // destination, so dismissing it leaves the session's runner coaching and this entry is the way back
-    // in). Gated on the Settings `live_sessions_beta` flag; SharedPreferences isn't reactive, so it's read
-    // once into local state like the hydration/day-cycle gates above. The ACTIVE runner is also collected
-    // here (null ↔ runner only — the per-second snapshot is scoped inside the entry card) so a running
-    // session keeps its way-back-in card even if the beta flag was just switched off.
-    var showLiveSession by remember { mutableStateOf(false) }
-    val liveSessionsEnabled = remember { LiveSessionPrefs.enabled(context) }
-    val activeLiveSession by LiveSessionRunner.active.collectAsStateWithLifecycle()
+    // Fork: the beta live session was removed (Start workout is the one way to record), so Today no
+    // longer reads its flag or runner; the LIVE_SESSION section stays in the order registry but never renders.
     // The journal widget's own opt-out (default ON). Read here too so its reorderable section emits no
     // item when disabled — an always-present zero-height slot would leave a blank draggable gap. Same
     // remember-once idiom the card uses; a resume/recompose re-reads it. (#656)
@@ -1662,8 +1684,7 @@ fun TodayScreen(
                         (it != DashboardCard.COACH || BottomBarStyleStore.coachEnabled)
             }
             val sectionVisible = when (section) {
-                TodaySection.LIVE_SESSION ->
-                    selectedDayOffset == 0 && (liveSessionsEnabled || activeLiveSession != null)
+                TodaySection.LIVE_SESSION -> false // fork: the beta live session was removed
                 TodaySection.YOUR_CARDS ->
                     selectedDayOffset == 0 && visibleDashboardCards.isNotEmpty()
                 TodaySection.MENSTRUAL_CYCLE ->
@@ -1673,6 +1694,10 @@ fun TodayScreen(
                     selectedDayOffset == 0 && journalReminderOn
                 TodaySection.ADDED_CARDS ->
                     selectedDayOffset == 0 && enabledHostedCards.isNotEmpty()
+                TodaySection.LIGHT_WINDOW -> selectedDayOffset == 0
+                TodaySection.STAND_UP -> selectedDayOffset == 0
+                // Fork: Latest Workouts lives on the Workouts tab only (it's in the bottom bar now).
+                TodaySection.WORKOUTS -> false
                 else -> true
             }
             if (!sectionVisible) return@forEach
@@ -1760,18 +1785,7 @@ fun TodayScreen(
                         // session keeps the card visible regardless (it is the designed way back into the
                         // dismissed session dialog, see LiveSessionRunner's lifetime note). The gate lives
                         // at the loop level (sectionVisible) so a gated-off section emits no item.
-                        TodaySection.LIVE_SESSION -> LiveSessionEntryCard(
-                            onOpen = {
-                                // Only BEGIN when nothing is in flight: an active runner (running, or ended
-                                // and holding its unseen summary) is simply re-presented, never displaced —
-                                // so a tap can't silently discard a running session or a summary awaiting
-                                // its "Done".
-                                if (LiveSessionRunner.active.value == null) {
-                                    startOrResumeLiveSession(viewModel, context)
-                                }
-                                showLiveSession = true
-                            },
-                        )
+                        TodaySection.LIVE_SESSION -> Unit // fork: removed (never visible, see sectionVisible)
                         // The plain-English read-out, the Charge-tinted Synthesis card. Mirrors the iOS
                         // Synthesis InsightCard; carries the last scored day's read at the rollover (#543).
                         TodaySection.SYNTHESIS -> Box(modifier = Modifier.fillMaxWidth().staggeredAppear(stagger)) {
@@ -1888,7 +1902,7 @@ fun TodayScreen(
                             hrvDay = lastHrvDay,
                             rhrDay = lastRestingHrDay,
                             respDay = lastRespDay,
-                            stress = stressToday,
+                            stress = StressToday.resolve(stressToday, stressDaytime?.first, stressDaytime?.second ?: 0)?.score,
                             fitnessAge = fitnessAgeToday,
                             vo2max = vo2maxToday,
                             vitality = vitalityToday,
@@ -1928,6 +1942,14 @@ fun TodayScreen(
                         )
                         // #today-hosted-cards: the Trends/Sleep cards the user pulled into Today, in
                         // arranged order. Each is the SAME card its home tab renders (a mirror).
+                        // Fork: the light / UV window, moved here from Nutrition.
+                        TodaySection.LIGHT_WINDOW -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            LightWindowTab(viewModel, compact = true)
+                        }
+                        // Fork: the morning stand-up check, moved here from Health. Tap opens the trend screen.
+                        TodaySection.STAND_UP -> Box(modifier = Modifier.fillMaxWidth().staggeredAppear(stagger)) {
+                            StandUpTodayCard(vm = viewModel, age = profileStore.age, onOpen = onOpenStandUp)
+                        }
                         TodaySection.ADDED_CARDS -> HostedCardsSection(
                             effortScale = effortScale,
                             onOpenStress = onOpenStress,
@@ -1941,12 +1963,7 @@ fun TodayScreen(
                 }
             }
         }
-        // Auto-detect workouts (MVP, opt-in, default OFF), a NON-DESTRUCTIVE "looks like a workout?"
-        // card that suggests logging a detected sustained-elevated-HR bout. Renders nothing when the
-        // toggle is off or there's nothing to suggest. Save → a manual "Workout" row; × → dismissed forever.
-        if (selectedDayOffset == 0) {
-            item { AutoWorkoutNudgeCard(viewModel = viewModel, days = days) }
-        }
+        // Fork: the "looks like a workout?" suggestion moved to the Workouts tab (AutoWorkoutNudgeCard there).
         // Strap battery only while the link is up AND a real reading exists, a stale % from a
         // dropped connection must not present as live (#159).
         item {
@@ -2049,14 +2066,6 @@ fun TodayScreen(
     // screen: the runner (held in LiveSessionRunner.active, ticking on the app-wide viewModelScope)
     // keeps guarding, and the entry card above re-opens the same session. Only "End session" + the
     // summary's "Done" (inside the screen) actually finish and clear it.
-    if (showLiveSession) {
-        Dialog(
-            onDismissRequest = { showLiveSession = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-        ) {
-            LiveSessionScreen(vm = viewModel, onClose = { showLiveSession = false })
-        }
-    }
 
     // Key-Metrics layout editor (#251), a Today-local dialog (no new nav destination). Saves the layout
     // and re-reads it into local state so the grid updates immediately and survives relaunch.
@@ -2252,7 +2261,7 @@ private fun WorkoutInProgressCard(
  * The whole card is one tap target; [onOpen] begins/re-presents the session dialog.
  */
 @Composable
-private fun LiveSessionEntryCard(onOpen: () -> Unit) {
+internal fun LiveSessionEntryCard(onOpen: () -> Unit) {
     val active by LiveSessionRunner.active.collectAsStateWithLifecycle()
     val runner = active
     var running = false
@@ -4521,7 +4530,8 @@ private fun dashboardCardValue(
             // seed the 30-day RHR/HRV baseline StressScreen reads, the front card has no number to show. The
             // old `?: NO_DATA` rendered a bare dash that read like a broken card; show the honest calibrating
             // state instead, matching the owner's reply on #706 and the StressScreen empty/calibrating copy.
-            stress?.let { it.roundToInt().toString() } ?: STRESS_CALIBRATING
+            // Fork: one decimal, as the Stress screen prints it, so "0" here and "0.4" there can't happen.
+            stress?.let { String.format(Locale.US, "%.1f", it) } ?: STRESS_CALIBRATING
         DashboardCard.FITNESS_AGE ->
             // Carries the bound symbol the Health hero uses (#2173), so a floored reading does not read
             // as an exact one here and as a bounded one there.
@@ -5263,11 +5273,13 @@ private fun TodayLayoutEditorDialog(
     onSave: (List<TodaySection>, List<TodaySection>) -> Unit,
 ) {
     val hiddenSet = remember(initialHidden) { initialHidden.toSet() }
+    // Fork: the removed live session is left out of the editor (it can't render), but kept in the saved
+    // order so the stored layout string stays the same shape.
     val shown = remember {
-        mutableStateListOf<TodaySection>().apply { addAll(initialOrder.filterNot { it in hiddenSet }) }
+        mutableStateListOf<TodaySection>().apply { addAll(initialOrder.filterNot { it in hiddenSet || it == TodaySection.LIVE_SESSION }) }
     }
     val hidden = remember {
-        mutableStateListOf<TodaySection>().apply { addAll(initialOrder.filter { it in hiddenSet }) }
+        mutableStateListOf<TodaySection>().apply { addAll(initialOrder.filter { it in hiddenSet && it != TodaySection.LIVE_SESSION }) }
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -5387,8 +5399,8 @@ internal fun ChargeBreakdownSheet(
             ) {
                 // The breakdown self-gates: a calibrating night (empty drivers) renders nothing here, the
                 // Contributors + Readiness below still give an honest read, never a blank sheet.
-                RecoveryDriversSection(chargeBaselines = chargeBaselines, displayDay = displayDay, carriedDay = carriedDay)
-                RecoveryContributorsSection(day = displayDay, carriedDay = carriedDay)
+                RecoveryDriversSection(chargeBaselines = chargeBaselines, displayDay = displayDay, carriedDay = carriedDay, days = days)
+                RecoveryContributorsSection(day = displayDay, carriedDay = carriedDay, days = days)
                 // S4: the SEPARATE Readiness block now lives here behind the Charge-ring tap (today-only,
                 // matching the old inline gate). A one-word read (Push / Maintain / Rest) stays on the hero.
                 if (showReadiness) ReadinessSection(days, carriedDay = carriedDay)
@@ -5503,12 +5515,13 @@ private fun RecoveryDriversSection(
     chargeBaselines: ChargeBaselines.Resolved?,
     displayDay: DailyMetric?,
     carriedDay: DailyMetric? = null,
+    days: List<DailyMetric> = emptyList(),
 ) {
     // Read the row the Charge ring itself reads: today's own when scored, else the carried last-scored
     // day (#543) so the breakdown matches the carried ring instead of vanishing at the rollover. The
     // baselines already carry both recalibration epochs (#2315), applied where they were resolved (#2525).
     val readDay = carriedDay ?: displayDay
-    val drivers = remember(chargeBaselines, readDay) { recoveryChargeDrivers(chargeBaselines, readDay) }
+    val drivers = remember(chargeBaselines, readDay, days) { recoveryChargeDrivers(chargeBaselines, readDay, days) }
     if (drivers.isEmpty()) return
 
     val tier = remember(chargeBaselines, readDay) { chargeConfidenceTier(chargeBaselines, readDay) }
@@ -5662,7 +5675,11 @@ private fun DriverRow(driver: ChargeDriver) {
 // Suppressed entirely until at least one contributor has a value.
 
 @Composable
-private fun RecoveryContributorsSection(day: DailyMetric?, carriedDay: DailyMetric? = null) {
+private fun RecoveryContributorsSection(
+    day: DailyMetric?,
+    carriedDay: DailyMetric? = null,
+    days: List<DailyMetric> = emptyList(),
+) {
     // The row the contributors read from: today's own when it carries recovery, else the carried last
     // scored day (#543) so the bars don't all read "No Data" at the rollover while live HR ticks. The
     // overline stamps "Last night · <date>" when carrying so the prior read isn't passed off as today's.
@@ -5670,7 +5687,11 @@ private fun RecoveryContributorsSection(day: DailyMetric?, carriedDay: DailyMetr
     val hrv = cd?.avgHrv
     val rhr = cd?.restingHr?.toDouble()
     val sleepMin = cd?.totalSleepMin
-    val resp = cd?.respRateBpm
+    // Fork: the breathing rate Charge actually used (ChargeResp): the night's own, or one carried from the
+    // night or two before when the estimator declined this night. A carried one names its night.
+    val respReading = cd?.let { chargeRespReading(it, days) }
+    val resp = respReading?.bpm
+    val respFrom = respReading?.takeIf { cd != null && it.carriedFor(cd.day) }?.let { shortDayLabel(it.day) }
     if (hrv == null && rhr == null && sleepMin == null && resp == null) return
 
     val overline = carriedDay?.let { uiString(R.string.today_recovery_carried, carriedCaption(it.day).localized()) }
@@ -5703,7 +5724,9 @@ private fun RecoveryContributorsSection(day: DailyMetric?, carriedDay: DailyMetr
             // Respiratory, stability around a typical 12–20 rpm span. Deep blue (sleep world).
             ContributorBar(
                 label = uiString(R.string.l10n_today_screen_respiratory_1cd8c175),
-                readout = resp?.let { String.format(Locale.getDefault(), "%.1f rpm", it) } ?: NO_DATA,
+                readout = resp?.let {
+                    String.format(Locale.getDefault(), "%.1f rpm", it) + (respFrom?.let { d -> " · $d" } ?: "")
+                } ?: NO_DATA,
                 fraction = resp?.let { 1.0 - ((it - 12.0) / 8.0) },
                 color = Palette.sleepDeep,
             )
@@ -7309,7 +7332,7 @@ private fun WorkoutGlyph(icon: ImageVector, modifier: Modifier = Modifier) {
 // MARK: - Today footer sections
 
 @Composable
-private fun TodayWorkoutsSection(workouts: List<WorkoutRow>, onSelect: (WorkoutRow) -> Unit) {
+internal fun TodayWorkoutsSection(workouts: List<WorkoutRow>, onSelect: (WorkoutRow) -> Unit, onWorkoutsTab: Boolean = false) {
     // Single column, newest first: the 2x2 grid truncated durations on narrow phones and read as
     // unrelated stat tiles rather than a chronological feed. Full-width tiles have room for the
     // kcal chip, so the #332 compactDelta workaround is no longer needed here.
@@ -7318,7 +7341,13 @@ private fun TodayWorkoutsSection(workouts: List<WorkoutRow>, onSelect: (WorkoutR
 
     // "Latest Workouts", not "Last": "Last" read as "final". Mirrored on iOS (TodayView). Lives in
     // strings.xml (values + values-de) so the header is localizable like the nav labels.
-    SectionHeader(stringResource(R.string.today_latest_workouts), overline = uiString(R.string.today_workouts_activity), trailing = uiString(R.string.today_workouts_14_days))
+    // Fork: on the Workouts tab this is simply the newest four sessions (it was never cut to 14 days), so it
+    // says so instead of claiming a window it doesn't apply. The full list is further down that screen.
+    SectionHeader(
+        stringResource(R.string.today_latest_workouts),
+        overline = uiString(R.string.today_workouts_activity),
+        trailing = if (onWorkoutsTab) "Newest ${feed.size}" else uiString(R.string.today_workouts_14_days),
+    )
     // #1694: the feed was read-only, so the only way to a session's detail was More > Workouts. The
     // tap opens the SAME read-only WorkoutDetailSheet the Workouts list uses — nothing there can edit
     // or delete, so a tap from Today carries no risk that list does not already carry.
@@ -7975,7 +8004,9 @@ private fun sleepValue(d: DailyMetric?): String {
  */
 private fun restCaption(d: DailyMetric?): String? = when {
     d?.totalSleepMin != null -> sleepValue(d)
-    d?.efficiency != null -> String.format(Locale.getDefault(), "%.0f%% eff", d.efficiency)
+    // efficiency is stored as a 0-1 fraction; scale it so 0.9 reads "90% eff", not "1% eff".
+    d?.efficiency != null -> String.format(Locale.getDefault(), "%.0f%% eff",
+        d.efficiency?.let { if (it <= 1.0) it * 100.0 else it })
     else -> null
 }
 

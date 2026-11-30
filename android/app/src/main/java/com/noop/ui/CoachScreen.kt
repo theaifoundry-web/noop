@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -23,8 +24,11 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
@@ -48,8 +52,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -76,41 +82,90 @@ import com.noop.ai.CustomAiAuthHeader
  * Palette / StatePill / SegmentedPillControl), dark Material3.
  */
 @Composable
-fun CoachScreen(vm: CoachViewModel = viewModel(), onOpenSettings: () -> Unit = {}) {
+fun CoachScreen(
+    vm: CoachViewModel = viewModel(),
+    onOpenSettings: () -> Unit = {},
+    onOpenNutrition: () -> Unit = {},
+    appVm: AppViewModel? = null,
+) {
     val context = LocalContext.current
-    val keyVersion by vm.keyVersion.collectAsStateWithLifecycle()
-    val provider by vm.provider.collectAsStateWithLifecycle()
-    val customConnected by vm.customConnected.collectAsStateWithLifecycle()
-    // Re-evaluate the gate whenever the stored key, provider, or custom-connect state changes.
-    val configured = remember(keyVersion, provider, customConnected) { vm.isConfigured(context) }
-    // #1862: a question handed over by the Today launcher sheet. Consumed once — `consume()` clears it —
-    // so a recomposition cannot resend it, and only when the coach can actually send, so an unconfigured
-    // handoff degrades to showing setup rather than a failed request. Swift twin: CoachView's task.
-    LaunchedEffect(configured) {
-        val handed = CoachHandoff.consume()
-        if (handed != null && configured) vm.send(context, handed)
-    }
     // Same day-cycle gate as the liquid Today: the time-of-day sky settles behind the top content when the
     // user hasn't opted out; otherwise the scaffold paints the plain dark canvas.
     val showDayCycleBackground = remember { NoopPrefs.showDayCycleBackground(context) }
     val skyBehindCards = remember { NoopPrefs.skyBehindCards(context) }
+    var showKeySettings by remember { mutableStateOf(false) }
+    // Opening from "Snap a meal" asks the coach to open the camera once (consumed so it never repeats).
+    val cameraRequests = remember { if (CoachCamera.consume()) 1 else 0 }
 
+    // Fork: "New chat" floats over the chat (pinned at the top right), so it is one tap away however long the
+    // conversation gets, instead of sitting at the top of the scroll.
+    val coachMessages by com.noop.nutrition.NutritionCoachSession.ui.collectAsStateWithLifecycle()
+    val coachBusy by com.noop.nutrition.NutritionCoachSession.busy.collectAsStateWithLifecycle()
+    Box(Modifier.fillMaxSize()) {
     ScreenScaffold(
         title = uiString(R.string.l10n_coach_screen_coach_b32c9ad3),
-        subtitle = "Ask about your recovery, strain, sleep and HRV, grounded in your own numbers.",
-        // LIQUID SKY BACKDROP (the pilot pattern — LiquidScreenSky.kt): the liquid sky sits behind the
-        // header and the cards float over the flat canvas below. Reuses the shared LiquidScreenSky() slot
-        // verbatim; when the day-cycle background is off, the scaffold paints the plain surface instead.
+        subtitle = "One coach for food, water, sleep, recovery, body, blood tests and your weekly reports, grounded in your own numbers.",
         topBackground = screenBackdropSlot(showDayCycleBackground, skyBehindCards),
-        // Sky-behind-cards fills the viewport so the transparent cards reveal the sky the whole way
-        // down (Today / Trends / Sleep / metric-detail parity - same two prefs, same two behaviours).
         fullBleedBackground = screenBackdropFullBleed(showDayCycleBackground, skyBehindCards),
     ) {
-        if (!configured) {
-            CoachSetup(vm = vm)
-        } else {
-            CoachChat(vm = vm, onOpenSettings = onOpenSettings)
+        if (appVm == null) {
+            // Fallback (previews / tests): the original chat.
+            val keyVersion by vm.keyVersion.collectAsStateWithLifecycle()
+            val provider by vm.provider.collectAsStateWithLifecycle()
+            val customConnected by vm.customConnected.collectAsStateWithLifecycle()
+            val configured = remember(keyVersion, provider, customConnected) { vm.isConfigured(context) }
+            if (!configured) CoachSetup(vm = vm) else CoachChat(vm = vm, onOpenSettings = onOpenSettings)
+            return@ScreenScaffold
         }
+        // Fork: the single merged coach (Claude with your Anthropic key). A question handed over by the Today
+        // launcher sheet is sent once, here.
+        val changes by com.noop.nutrition.NutritionStore.changes.collectAsStateWithLifecycle()
+        val hasKey = remember(changes) { com.noop.nutrition.NutritionStore.anthropicKey(context) != null }
+        LaunchedEffect(hasKey) {
+            val handed = CoachHandoff.consume()
+            if (handed != null && hasKey) {
+                com.noop.nutrition.NutritionCoachSession.activeStrapId = appVm.activeStrapId
+                com.noop.nutrition.NutritionCoachSession.scope.launch {
+                    com.noop.nutrition.NutritionCoach.send(context.applicationContext, appVm.repo, handed)
+                }
+            }
+        }
+        NutritionCoachTab(viewModel = appVm, openCameraRequest = cameraRequests, onOpenSettings = { showKeySettings = true })
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { showKeySettings = true }) { Text("Coach key and model", color = Palette.accent) }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onOpenSettings) { Text("Morning brief", color = Palette.textSecondary) }
+        }
+    }
+    if (appVm != null && coachMessages.isNotEmpty()) {
+        NewChatButton(
+            enabled = !coachBusy,
+            onClick = { com.noop.nutrition.NutritionCoachSession.newChat() },
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 22.dp, end = 16.dp),
+        )
+    }
+    }
+    if (showKeySettings) NutritionSettingsDialog(onDismiss = { showKeySettings = false })
+}
+
+/** Fork: the floating "New chat" pill pinned over the Coach chat. */
+@Composable
+private fun NewChatButton(enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(50)
+    Row(
+        modifier = modifier
+            .shadow(elevation = 6.dp, shape = shape, clip = false)
+            .clip(shape)
+            .background(if (enabled) Palette.accent else Palette.accent.copy(alpha = Palette.disabledOpacity))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp)
+            .semantics { contentDescription = "New chat" },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.Add, contentDescription = null, tint = Palette.surfaceBase, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("New chat", style = NoopType.subhead, color = Palette.surfaceBase)
     }
 }
 
@@ -1142,3 +1197,18 @@ internal fun coachFieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedContainerColor = Palette.surfaceInset,
     disabledContainerColor = Palette.surfaceInset,
 )
+
+/** A compact card that opens the Nutrition screen's food coach (photo logging, water, caffeine window). */
+@Composable
+private fun NutritionCoachEntry(onOpen: () -> Unit) {
+    NoopCard(padding = 14.dp, modifier = Modifier.clickable(onClick = onOpen)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(androidx.compose.material.icons.Icons.Filled.Restaurant, contentDescription = null, tint = Palette.accent, modifier = Modifier.size(22.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Food & water coach", style = NoopType.headline, color = Palette.textPrimary)
+                Text("Snap your meal to log calories and macros, track water and your caffeine window.", style = NoopType.caption, color = Palette.textSecondary)
+            }
+            Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Palette.textTertiary)
+        }
+    }
+}

@@ -1,5 +1,7 @@
 package com.noop.ui
 
+import com.noop.analytics.ChargeHrvExclusions
+import androidx.compose.ui.text.style.TextDecoration
 import com.noop.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.Canvas
@@ -198,7 +200,7 @@ fun HealthScreen(
                         spo2CandidateByDay,
                         NoopPrefs.spo2CandidateDisplay(LocalContext.current),
                         hrvOverCountByDay = hrvOverCountByDay,   // #1118
-                    ),
+                    ).filterNot { it.key in RETIRED_VITAL_KEYS },
                     onVitalClick = onVitalClick,
                     captionMode = VitalCaptionMode.AS_OF,
                 )
@@ -207,8 +209,9 @@ fun HealthScreen(
             // age), with an honest readiness checklist behind a tap. Authoritative value comes from the
             // metricSeries the IntelligenceEngine writes; readiness is derived from what this screen sees.
             item { Spacer(Modifier.height(Metrics.selectorTopUp)) }
-            item { FitnessAgeSection(vm = vm, days = days, profile = profile, onOpenSettings = onOpenSettings) }
+            // Fork: the VO₂max-only Fitness Age and Body Age are merged into one live Fitness Age.
             item { VitalitySection(vm = vm, days = days, profile = profile) }
+            // Fork: the morning stand-up check moved to Today (StandUpTodayCard), with its own trend screen.
             // SKIN TEMPERATURE (v5 pillar) — Cycle awareness (opt-in), Body clock + an illness heads-up,
             // each from a pure engine RESULT the ViewModel publishes. A section of Health, never its own
             // destination (umbrella §2.4). Non-clinical observations about your own numbers.
@@ -776,43 +779,52 @@ private fun FitnessAgeSection(vm: AppViewModel, days: List<DailyMetric>, profile
  *  IntelligenceEngine from the mortality-hazard model and read from metricSeries. A wellness trend
  *  from your habits — NOT a clinical biological age. Recomputes the live best/worst factor for the why. */
 @Composable
-private fun VitalitySection(vm: AppViewModel, days: List<DailyMetric>, profile: ProfileStore) {
-    var vitality by remember { mutableStateOf<Double?>(null) }
-    var bodyAge by remember { mutableStateOf<Double?>(null) }
-    LaunchedEffect(days) {
-        // Latest-value reads (LIMIT-1 per source) — the full-series `.lastOrNull()` scan is gone (perf).
-        vitality = runCatching {
-            vm.repo.latestMetricComputedUnion(vm.activeStrapId, "vitality")?.value
-        }.getOrNull()
-        bodyAge = runCatching {
-            vm.repo.latestMetricComputedUnion(vm.activeStrapId, "body_age")?.value
-        }.getOrNull()
+internal fun VitalitySection(vm: AppViewModel, days: List<DailyMetric>, profile: ProfileStore, showHeader: Boolean = true) {
+    // Fork: one Fitness Age everywhere, for the last complete week (see FitnessAgeLive). The stored weekly value is the
+    // fallback only while the live inputs are too thin (fewer than 3 factors).
+    var state by remember { mutableStateOf<FitnessAgeLive.State?>(null) }
+    var storedVitality by remember { mutableStateOf<Double?>(null) }
+    var storedAge by remember { mutableStateOf<Double?>(null) }
+    LaunchedEffect(days, profile.age, profile.weightKg) {
+        state = runCatching { FitnessAgeLive.load(vm, days, profile) }.getOrNull()
+        storedVitality = runCatching { vm.repo.latestMetricComputedUnion(vm.activeStrapId, "vitality")?.value }.getOrNull()
+        storedAge = runCatching { vm.repo.latestMetricComputedUnion(vm.activeStrapId, "body_age")?.value }.getOrNull()
     }
-    val contributions = remember(days, profile.age) {
-        val last7 = days.takeLast(7)
-        val nights = last7.mapNotNull { it.totalSleepMin }.map { it / 60.0 }.filter { it > 0 }
-        val hrvs = last7.mapNotNull { it.avgHrv }
-        val rhrs = last7.mapNotNull { it.restingHr }.map { it.toDouble() }
-        val steps = last7.mapNotNull { it.steps }.map { it.toDouble() }
-        fun mean(a: List<Double>): Double? = if (a.isEmpty()) null else a.average()
-        // Match the STORED headline's aggregation (IntelligenceEngine.medianOfDoubles): median resting HR +
-        // HRV (robust to one outlier night), mean sleep + steps — so this "what's driving it" breakdown
-        // reconciles with the Vitality / Body Age number it explains rather than drifting on the mean (review).
-        fun median(a: List<Double>): Double? {
-            if (a.isEmpty()) return null
-            val s = a.sorted(); val n = s.size
-            return if (n % 2 == 1) s[n / 2] else (s[n / 2 - 1] + s[n / 2]) / 2.0
-        }
-        VitalityEngine.contributions(VitalityEngine.Inputs(
-            chronoAge = profile.age.toDouble(), restingHR = median(rhrs), sleepHours = mean(nights),
-            sleepConsistency = VitalityEngine.sleepConsistency(nights),
-            rmssd = median(hrvs), rmssdNorm = VitalityEngine.rmssdNorm(profile.age.toDouble()), steps = mean(steps)))
-    }
-    val v = vitality; val ba = bodyAge
+    val s = state
+    val v = s?.result?.vitality ?: storedVitality
+    val ba = s?.result?.bodyAge ?: storedAge
+    val contributions = s?.contributions.orEmpty()
     if (v != null && ba != null) {
         Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
-            SectionHeader("Vitality", overline = "Weekly", trailing = "Body Age ${ba.roundToInt()}")
+            if (showHeader) SectionHeader("Fitness Age", overline = "Weekly", trailing = "± 5 yr")
             VitalityHero(vitality = v, bodyAge = ba, chronoAge = profile.age, contributions = contributions)
+            s?.vo2max?.let { vo2 ->
+                val exp = s.expectedVo2max
+                NoopCard(padding = 16.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Overline("Cardio fitness")
+                        Text(
+                            "VO₂max about ${vo2.roundToInt()}" + (exp?.let { " (average for your age and sex: ${it.roundToInt()})" } ?: ""),
+                            style = NoopType.subhead, color = Palette.textPrimary,
+                        )
+                        Text("Estimated from your resting heart rate and activity. It is the \"Cardio fitness\" factor below, " +
+                            "the strongest single input to your Fitness Age. Adding your waist in Settings makes it more accurate.",
+                            style = NoopType.caption, color = Palette.textTertiary)
+                    }
+                }
+            }
+            BodyAgeBreakdownCard(contributions = contributions, extras = s?.extras, weekLabel = s?.weekEnd?.let { e ->
+                val f = java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.US)
+                "${com.noop.analytics.FitnessAgeWeek.weekStart(e).format(f)} to ${e.format(f)}"
+            }, fromLastSevenDays = s?.fromLastSevenDays.orEmpty(), missing = s?.missing.orEmpty())
+        }
+    } else {
+        NoopCard(padding = 16.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Overline("Fitness Age")
+                Text("Needs your age in Settings and a few days of wear (resting heart rate, sleep, HRV or steps).",
+                    style = NoopType.subhead, color = Palette.textSecondary)
+            }
         }
     }
 }
@@ -830,35 +842,34 @@ private fun VitalityHero(
     // The frosted liquid hero-card wrapper floats the vessel + white count-up over the sky (the pilot).
     LiquidHeroCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Fork: Fitness Age is the headline (it's the number Today shows and the one asked about); the
+            // 0-100 Vitality score from the same model sits beside it as the secondary read.
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 Column(modifier = Modifier.weight(1f)) {
+                    Overline("Fitness Age")
+                    CountUpText(
+                        value = bodyAge,
+                        format = { it.roundToInt().toString() },
+                        style = NoopType.number(56f),
+                        color = Palette.textPrimary,
+                    )
+                    Text(
+                        if (delta == 0) "About your age ($chronoAge)"
+                        else "${kotlin.math.abs(delta)} ${yearWord(delta)} ${if (younger) "younger" else "older"} than your age ($chronoAge)",
+                        style = NoopType.subhead,
+                        color = if (delta == 0) Palette.textSecondary
+                        else if (younger) Palette.statusPositive else Palette.statusWarning,
+                    )
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Overline("Vitality")
-                    // The Vitality 0–100 rides a filling LiquidVessel on the charge world, the count-up
-                    // number rolled up over it (white, tabular) — the Today HeroScoreVessel idiom. Same
-                    // value + fraction (vitality / 100) as the bare headline this replaced.
                     HealthHeroVessel(
                         fraction = vitality / 100.0,
                         value = vitality,
                         tint = Palette.chargeColor,
-                        diameter = 96.dp,
+                        diameter = 72.dp,
                     )
                     Text(uiString(R.string.l10n_health_screen_out_of_100_da0953a8), style = NoopType.footnote, color = Palette.textTertiary)
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Overline("Body Age")
-                    CountUpText(
-                        value = bodyAge,
-                        format = { it.roundToInt().toString() },
-                        style = NoopType.number(34f),
-                        color = Palette.textPrimary,
-                    )
-                    Text(
-                        if (delta == 0) "about your age"
-                        else "${kotlin.math.abs(delta)} ${yearWord(delta)} ${if (younger) "younger" else "older"}",
-                        style = NoopType.footnote,
-                        color = if (delta == 0) Palette.textSecondary
-                        else if (younger) Palette.statusPositive else Palette.statusWarning,
-                    )
                 }
             }
             if (best != null && best.lnHazard < 0) {
@@ -1274,7 +1285,7 @@ fun VitalSignsScreen(vm: AppViewModel, onVitalClick: (String) -> Unit = {}) {
         selectedMetric?.let {
             vitalsFor(it, days, tempUnit, spo2CandidateByDay, spo2CandidateDisplay, hrvOverCountByDay,
                       skinTempPreferred)   // #1846
-        }.orEmpty()
+        }.orEmpty().filterNot { it.key in RETIRED_VITAL_KEYS }
     }
 
     ScreenScaffold(
@@ -1809,6 +1820,9 @@ internal data class VitalDetailModel(
 // so its detail must route to buildSeriesVitalDetail (which reads metricSeriesComputedUnion), NOT the
 // DailyMetric-backed buildVitalDetail. #1404 added the vo2max_est CASE to the series builder but omitted it
 // here, so isSeriesBacked was false and the tap-through fell to the DailyMetric builder → empty trend.
+/** Fork: blood oxygen isn't tracked in this build, so its tiles are hidden everywhere. */
+internal val RETIRED_VITAL_KEYS = setOf("spo2", "spo2raw")
+
 private val SERIES_BACKED_VITAL_KEYS = setOf("fitness_age", "vitality", "steps_est", "active_kcal", "rest", "vo2max_est")
 
 /**
@@ -1888,6 +1902,30 @@ internal fun spo2EmptyState(
 
 @Composable
 fun VitalDetailScreen(vm: AppViewModel, key: String) {
+    // Fork: the Fitness Age card on Today opens the merged Fitness Age (number + what moves it).
+    if (key == "fitness_age") { FitnessAgeDetailScreen(vm); return }
+    VitalDetailScreenBody(vm, key)
+}
+
+@Composable
+private fun FitnessAgeDetailScreen(vm: AppViewModel) {
+    val days by vm.recentDays.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val profile = remember { ProfileStore.from(context.applicationContext) }
+    val showDayCycleBackground = remember { NoopPrefs.showDayCycleBackground(context) }
+    val skyBehindCards = remember { NoopPrefs.skyBehindCards(context) }
+    ScreenScaffold(
+        title = "Fitness Age",
+        subtitle = "One number from your heart, sleep, activity and body composition.",
+        topBackground = screenBackdropSlot(showDayCycleBackground, skyBehindCards),
+        fullBleedBackground = screenBackdropFullBleed(showDayCycleBackground, skyBehindCards),
+    ) {
+        VitalitySection(vm = vm, days = days, profile = profile, showHeader = false)
+    }
+}
+
+@Composable
+private fun VitalDetailScreenBody(vm: AppViewModel, key: String) {
     val days by vm.recentDays.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val tempUnit = UnitPrefs.temperature(context)
@@ -2298,7 +2336,23 @@ fun VitalDetailScreen(vm: AppViewModel, key: String) {
         val readingRows = remember(filteredReadings, detail, strapId) {
             vitalReadingRows(filteredReadings, detail.unit, strapId, detail.format)
         }
-        VitalReadingsTable(rows = readingRows)
+        // Fork: on HRV, each night can be left out of Charge (ChargeHrvExclusions). Flipping one saves it,
+        // then clears the analysis watermark and syncs so Charge and its baseline are re-scored, the same
+        // re-score path the HRV-window setting uses.
+        if (key == "hrv") {
+            var excluded by remember { mutableStateOf(ChargeHrvExclusions.days) }
+            VitalReadingsTable(
+                rows = readingRows,
+                excludedDays = excluded,
+                onToggleExcluded = { day ->
+                    excluded = ChargeHrvExclusionStore.setExcluded(context, day, day !in excluded)
+                    NoopPrefs.setAnalyzeWatermark(context, "")
+                    vm.syncNow()
+                },
+            )
+        } else {
+            VitalReadingsTable(rows = readingRows)
+        }
     }
 }
 
@@ -2306,11 +2360,24 @@ fun VitalDetailScreen(vm: AppViewModel, key: String) {
  *  its day, formatted value, and source (tinted by [provenanceLabelTint], so the same source reads the
  *  same colour as the Today rings). Empty [rows] render nothing. */
 @Composable
-private fun VitalReadingsTable(rows: List<VitalReadingRow>) {
+private fun VitalReadingsTable(
+    rows: List<VitalReadingRow>,
+    // Fork: non-null only on HRV. A tap on a row flips that night in or out of Charge; a left-out night
+    // keeps its reading, struck through and labelled, so nothing is hidden.
+    excludedDays: Set<String>? = null,
+    onToggleExcluded: (String) -> Unit = {},
+) {
     if (rows.isEmpty()) return
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Overline(uiString(R.string.steps_readings))
+            if (excludedDays != null) {
+                Text(
+                    uiString(R.string.hrv_exclude_hint),
+                    style = NoopType.footnote,
+                    color = Palette.textTertiary,
+                )
+            }
             // Slim column header naming the three columns — SAME weights as the data rows below so each
             // label sits over its column. Swift twin (MetricExplorerView.readingsTable) mirrors this.
             Row(
@@ -2337,20 +2404,33 @@ private fun VitalReadingsTable(rows: List<VitalReadingRow>) {
                 )
             }
             rows.forEachIndexed { index, row ->
+                val toggleable = excludedDays != null && row.day.isNotEmpty()
+                val leftOut = toggleable && row.day in excludedDays.orEmpty()
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (toggleable) Modifier.clickable { onToggleExcluded(row.day) } else Modifier),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        row.time,
-                        style = NoopType.subhead,
-                        color = Palette.textSecondary,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            row.time,
+                            style = NoopType.subhead,
+                            color = Palette.textSecondary,
+                        )
+                        if (leftOut) {
+                            Text(
+                                uiString(R.string.hrv_left_out_of_charge),
+                                style = NoopType.footnote,
+                                color = Palette.textTertiary,
+                            )
+                        }
+                    }
                     Text(
                         row.value,
                         style = NoopType.bodyNumber,
-                        color = Palette.textPrimary,
+                        color = if (leftOut) Palette.textTertiary else Palette.textPrimary,
+                        textDecoration = if (leftOut) TextDecoration.LineThrough else null,
                     )
                     val sourceLabel = when (val source = row.source) {
                         is DisplayText.Resource -> uiString(source.id, *source.args.toTypedArray())
@@ -2400,7 +2480,7 @@ private fun buildVitalDetail(
         title = uiString(R.string.l10n_health_screen_recovery_ea924f72),
         unit = "%",
         color = Palette.chargeColor,
-        readings = days.mapNotNull { row -> row.recovery?.let { VitalReading(row.day, it, row.deviceId) } },
+        readings = days.mapNotNull { row -> row.recovery?.let { VitalReading(row.day, it, vitalReadingSource(row)) } },
         format = { it.roundToInt().toString() },
     )
     // The Today Key-Metrics Effort tile's drill-in: the day-strain trend, rendered per the user's Effort
@@ -2410,7 +2490,7 @@ private fun buildVitalDetail(
         title = uiString(R.string.l10n_health_screen_effort_8c974bc6),
         unit = if (effortScale == EffortScale.HUNDRED) "%" else "",
         color = Palette.effortColor,
-        readings = days.mapNotNull { row -> row.strain?.let { VitalReading(row.day, it, row.deviceId) } },
+        readings = days.mapNotNull { row -> row.strain?.let { VitalReading(row.day, it, vitalReadingSource(row)) } },
         format = { UnitFormatter.effortDisplay(it, effortScale) },
     )
     "resp" -> VitalDetailModel(
@@ -2418,7 +2498,7 @@ private fun buildVitalDetail(
         title = uiString(R.string.l10n_health_screen_respiratory_rate_3fbb532f),
         unit = "rpm",
         color = Palette.metricCyan,
-        readings = days.mapNotNull { row -> row.respRateBpm?.let { VitalReading(row.day, it, row.deviceId) } },
+        readings = days.mapNotNull { row -> row.respRateBpm?.let { VitalReading(row.day, it, vitalReadingSource(row)) } },
         format = { String.format(Locale.US, "%.1f", it) },
     )
     "spo2" -> {
@@ -2427,7 +2507,7 @@ private fun buildVitalDetail(
         // Oura-only or WHOOP-4.0-only install with the toggle ON saw a real number on the tile but an
         // empty/stale screen here, since this branch never got #1568's candidate wiring). Calibrated
         // days always win; this only ADDS days the calibrated column is missing, never overwrites one.
-        val calibrated = days.mapNotNull { row -> row.spo2Pct?.let { row.day to VitalReading(row.day, it, row.deviceId) } }.toMap()
+        val calibrated = days.mapNotNull { row -> row.spo2Pct?.let { row.day to VitalReading(row.day, it, vitalReadingSource(row)) } }.toMap()
         val candidateOnly = spo2CandidateByDay
             .filterKeys { it !in calibrated }
             .map { (day, value) -> day to VitalReading(day, value, SPO2_CANDIDATE_ATTRIBUTION_SOURCE) }
@@ -2445,7 +2525,7 @@ private fun buildVitalDetail(
         title = uiString(R.string.l10n_health_screen_resting_heart_rate_9700f4d8),
         unit = "bpm",
         color = Palette.metricRose,
-        readings = days.mapNotNull { row -> row.restingHr?.toDouble()?.let { VitalReading(row.day, it, row.deviceId) } },
+        readings = days.mapNotNull { row -> row.restingHr?.toDouble()?.let { VitalReading(row.day, it, vitalReadingSource(row)) } },
         format = { it.roundToInt().toString() },
     )
     "hrv" -> VitalDetailModel(
@@ -2453,7 +2533,7 @@ private fun buildVitalDetail(
         title = uiString(R.string.l10n_health_screen_heart_rate_variability_20f0069e),
         unit = "ms",
         color = Palette.metricPurple,
-        readings = days.mapNotNull { row -> row.avgHrv?.let { VitalReading(row.day, it, row.deviceId) } },
+        readings = days.mapNotNull { row -> row.avgHrv?.let { VitalReading(row.day, it, vitalReadingSource(row)) } },
         format = { it.roundToInt().toString() },
     )
     "skin" -> {
@@ -2487,7 +2567,7 @@ private fun buildVitalDetail(
             // Mixing is only unsound ACROSS scales; these are the same scale.
             days.mapNotNull { row ->
                 (row.skinTempC ?: row.skinTempDevC?.takeIf { VitalBands.isAbsoluteSkinTemp(it) })
-                    ?.let { VitalReading(row.day, it, row.deviceId) }
+                    ?.let { VitalReading(row.day, it, vitalReadingSource(row)) }
             }
         } else {
             // Genuine deviations only — an imported absolute sitting in this column belongs to the other
@@ -2495,7 +2575,7 @@ private fun buildVitalDetail(
             days.mapNotNull { row ->
                 row.skinTempDevC
                     ?.takeIf { !VitalBands.isAbsoluteSkinTemp(it) }
-                    ?.let { value -> VitalReading(row.day, value, row.deviceId) }
+                    ?.let { value -> VitalReading(row.day, value, vitalReadingSource(row)) }
             }
         }
         val title = if (kind == SkinTempDisplay.Kind.ABSOLUTE) {

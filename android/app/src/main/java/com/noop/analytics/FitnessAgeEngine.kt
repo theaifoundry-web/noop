@@ -1,5 +1,7 @@
 package com.noop.analytics
 
+import kotlin.math.max
+
 // FitnessAgeEngine.kt — on-device "Fitness Age" from resting HR + activity + profile.
 // Byte-for-byte mirror of Strand/Packages/StrandAnalytics/Sources/StrandAnalytics/FitnessAgeEngine.swift.
 //
@@ -26,6 +28,24 @@ object FitnessAgeEngine {
     // Normative reference point — the "average peer" the Fitness Age compares against.
     const val restingHRReference = 65.0
     const val paiReference = 5.0
+
+    /**
+     * Sleeping-to-seated resting-HR offset (bpm). HUNT measured resting HR AWAKE and SEATED; NOOP's
+     * daily restingHr is the lowest sustained rate DURING SLEEP, which runs several bpm lower for the
+     * same person. Comparing the two directly read everyone as fitter (each bpm ≈ 0.5 yr for men), so a
+     * sleeping RHR is lifted by this offset before it meets [restingHRReference]. An approximate,
+     * conservative calibration constant, not a published coefficient.
+     */
+    const val sleepingToSeatedRhrOffsetBpm = 5.0
+
+    /**
+     * Waist references (cm) above which the Nes waist term adds years: the WHO/IDF "increased risk"
+     * cut-offs. Below them the term is 0, so a slim waist never makes anyone younger on its own; above
+     * them each cm costs wcC/ageC years (≈1.25 men, ≈1.05 women), the equation's own slope. Before
+     * this the waist term cancelled out entirely, so body composition never moved the headline age.
+     */
+    const val waistReferenceMenCm = 94.0
+    const val waistReferenceWomenCm = 80.0
 
     /** Displayed uncertainty band (years) — a presentation constant; see the Swift file rationale. */
     const val displayBandYears = 5.0
@@ -57,6 +77,81 @@ object FitnessAgeEngine {
         val c = coeffs(sex)
         val ageC = c[1]; val rhrC = c[3]; val paiC = c[4]
         val fa = age + (rhrC * (restingHR - restingHRReference) - paiC * (paIndex - paiReference)) / ageC
+        return fa.coerceIn(minAge, maxAge)
+    }
+
+    // ── Jackson et al. 1990 non-exercise VO₂max (BMI model) ──────────────────────────────────────
+    // VO₂max = 56.363 + 1.921·PA-R − 0.381·age − 0.754·BMI + 10.987·gender (1 male, 0 female),
+    // Med Sci Sports Exerc 22(6):863-870, validated against treadmill VO₂max (SEE ≈ 5 ml/kg/min).
+    // Used when no waist is set. Unlike the Uth HR ratio it carries body mass, which is what an
+    // overweight, low-activity wearer's VO₂max mostly hinges on; Uth reads such a person as fit
+    // whenever their (sleeping) resting HR is low.
+    private const val jacksonIntercept = 56.363
+    private const val jacksonPAR = 1.921
+    private const val jacksonAge = 0.381
+    private const val jacksonBMI = 0.754
+    private const val jacksonMale = 10.987
+
+    /** Jackson 1990 BMI-model VO₂max (ml/kg/min). Non-binary takes the midpoint of the sex term. */
+    fun estimateVO2maxJackson(age: Double, sex: String, bmi: Double, paRating: Double): Double {
+        val g = when (sex.lowercase()) { "male" -> 1.0; "female" -> 0.0; else -> 0.5 }
+        return jacksonIntercept + jacksonPAR * paRating.coerceIn(0.0, 7.0) - jacksonAge * age -
+            jacksonBMI * bmi + jacksonMale * g
+    }
+
+    /**
+     * NASA/Jackson PA-R (0–7) from the HUNT PA-index (0–15). PA-R 3 is "over 1 hour of activity a week",
+     * the level of the HUNT reference peer (PA-index 5), so the scale is 0.6 PA-R per PA-index point,
+     * capped at 7 ("over 3 hours a week"). An approximate mapping between two questionnaires, documented
+     * so it can be revisited.
+     */
+    fun paRatingFromPaIndex(paIndex: Double): Double = (paIndex * 0.6).coerceIn(0.0, 7.0)
+
+    /**
+     * Age/sex expected VO₂max: the FRIEND registry 50th percentile (Kaminsky et al., Mayo Clin Proc
+     * 2015, Table 3, treadmill CPX), linearly interpolated between decade midpoints and held flat outside
+     * 25–75. Non-binary takes the mean of the two curves. The reference Body Age compares VO₂max against.
+     */
+    fun expectedVO2max(age: Double, sex: String): Double {
+        val ages = doubleArrayOf(25.0, 35.0, 45.0, 55.0, 65.0, 75.0)
+        val men = doubleArrayOf(48.0, 42.4, 37.8, 32.6, 28.2, 24.4)
+        val women = doubleArrayOf(37.6, 30.2, 26.7, 23.4, 20.0, 18.3)
+        fun interp(v: DoubleArray): Double {
+            if (age <= ages.first()) return v.first()
+            if (age >= ages.last()) return v.last()
+            for (i in 1 until ages.size) if (age <= ages[i]) {
+                return v[i - 1] + (v[i] - v[i - 1]) * (age - ages[i - 1]) / (ages[i] - ages[i - 1])
+            }
+            return v.last()
+        }
+        return when (sex.lowercase()) {
+            "male" -> interp(men)
+            "female" -> interp(women)
+            else -> (interp(men) + interp(women)) / 2.0
+        }
+    }
+
+    /** Seated-equivalent resting HR for the Nes equation from a SLEEPING resting HR. */
+    fun seatedEquivalentRhr(sleepingRestingHR: Double): Double = sleepingRestingHR + sleepingToSeatedRhrOffsetBpm
+
+    /** Years the waist adds above the WHO/IDF reference (0 when at or below it, or no waist). */
+    fun waistPenaltyYears(sex: String, waistCm: Double?): Double {
+        if (waistCm == null || waistCm <= 0) return 0.0
+        val c = coeffs(sex)
+        val ref = if (isFemale(sex)) waistReferenceWomenCm else waistReferenceMenCm
+        return c[2] * max(0.0, waistCm - ref) / c[1]
+    }
+
+    /**
+     * Fitness Age as the app headline uses it: [fitnessAge] on a seated-equivalent resting HR
+     * (when [restingHRIsSleeping]) plus the waist penalty, clamped [20, 80].
+     */
+    fun adjustedFitnessAge(age: Double, sex: String, restingHR: Double, paIndex: Double,
+                           waistCm: Double?, restingHRIsSleeping: Boolean): Double {
+        val rhr = if (restingHRIsSleeping) seatedEquivalentRhr(restingHR) else restingHR
+        val c = coeffs(sex)
+        val fa = age + (c[3] * (rhr - restingHRReference) - c[4] * (paIndex - paiReference)) / c[1] +
+            waistPenaltyYears(sex, waistCm)
         return fa.coerceIn(minAge, maxAge)
     }
 
@@ -107,11 +202,13 @@ object FitnessAgeEngine {
     /** Full Fitness Age. Returns null only if RHR or age is missing. [vo2max] is filled only when a
      *  waist measurement is supplied; callers gate data-coverage separately. */
     fun compute(age: Double, sex: String, restingHR: Double, paIndex: Double,
-                waistCm: Double? = null, lowerConfidence: Boolean = false): FitnessAgeResult? {
+                waistCm: Double? = null, lowerConfidence: Boolean = false,
+                restingHRIsSleeping: Boolean = false): FitnessAgeResult? {
         if (age <= 0 || restingHR <= 0) return null
-        val fa = fitnessAge(age, sex, restingHR, paIndex)
+        val fa = adjustedFitnessAge(age, sex, restingHR, paIndex, waistCm, restingHRIsSleeping)
+        val vo2Rhr = if (restingHRIsSleeping) seatedEquivalentRhr(restingHR) else restingHR
         val vo2 = if (waistCm != null && waistCm > 0)
-            estimateVO2max(age, sex, waistCm, restingHR, paIndex) else null
+            estimateVO2max(age, sex, waistCm, vo2Rhr, paIndex) else null
         val nb = sex.lowercase() != "male" && sex.lowercase() != "female"
         return FitnessAgeResult(
             vo2max = vo2, fitnessAge = fa, chronoAge = age, deltaYears = age - fa,
@@ -160,8 +257,8 @@ object FitnessAgeEngine {
                 detail = if (hasHeightWeight) "Set" else "Add it in Settings"),
             FitnessReadinessItem("waist", "Waist (optional)",
                 if (hasWaist) FitnessReadinessStatus.SATISFIED else FitnessReadinessStatus.MISSING,
-                required = false, role = FitnessReadinessRole.UNLOCKS_VO2MAX,
-                detail = if (hasWaist) "Sharpens VO₂max" else "Optional - sharpens VO₂max"),
+                required = false, role = FitnessReadinessRole.DRIVES_AGE,
+                detail = if (hasWaist) "Used in Fitness Age & VO₂max" else "Optional - sharpens Fitness Age & VO₂max"),
         )
         val confidence = when {
             !hasAge || !hasSex || rhrDays < minCoverageDays -> FitnessAgeConfidence.NOT_READY

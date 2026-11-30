@@ -111,6 +111,9 @@ object RecoveryScorer {
     /** Logistic spread: ±2 z-units ≈ full Red–Green band (15%–95%). */
     const val logisticK: Double = 1.6
 
+    /** Fork: per-driver z cap (see recovery()). 2.5 SD keeps the top of the scale at about 99. */
+    const val termZCap: Double = 2.5
+
     /** Logistic offset so Z=0 → 58%. */
     const val logisticZ0: Double = -0.20
 
@@ -387,7 +390,10 @@ object RecoveryScorer {
         val totalWeight = terms.sumOf { it.second }
         if (totalWeight <= 0.0) return null
 
-        val z = terms.sumOf { it.first * it.second } / totalWeight
+        // Fork: each driver's z is winsorised at ±[termZCap] before weighting. A young baseline has a
+        // tiny spread, so one good HRV night could read as z = +5 and pin Charge at 100, which no real
+        // body is. With the cap the logistic tops out near 99 and bottoms near 2.
+        val z = terms.sumOf { it.first.coerceIn(-termZCap, termZCap) * it.second } / totalWeight
         return logisticScore(z)
     }
 

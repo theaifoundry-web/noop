@@ -173,6 +173,9 @@ fun WorkoutsScreen(vm: AppViewModel) {
 
     // The manual add/edit dialog target: Some(null) = add, Some(row) = edit, null = closed.
     var dialog by remember { mutableStateOf<DialogTarget?>(null) }
+    var latestDetail by remember { mutableStateOf<WorkoutRow?>(null) }
+    latestDetail?.let { row -> WorkoutDetailSheet(vm = vm, row = row, onDismiss = { latestDetail = null }) }
+    // Fork: the beta "Start session" (strap-guided live session) was removed; Start workout is the one way in.
 
     // #64: filters beyond the time range — sport (null = all), source class (null = all), free-text
     // search over the displayed sport. The pure WorkoutFilter applies them AFTER the window cut.
@@ -277,6 +280,15 @@ fun WorkoutsScreen(vm: AppViewModel) {
         // Start + Add sit side-by-side as an action row when a strap is bonded (EXP-018 parity).
         item {
         WorkoutStartSection(vm, onAdd = { dialog = DialogTarget(null) })
+        }
+        // Fork: the "looks like a workout?" suggestion (opt-in auto-detect) lives here, not on Today.
+        // Renders nothing when the toggle is off or there is nothing to suggest.
+        item { AutoWorkoutNudgeCard(viewModel = vm, days = recentDays) }
+        // Fork: the Latest Workouts feed moved here from Today.
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TodayWorkoutsSection(allRows, onSelect = { latestDetail = it }, onWorkoutsTab = true)
+            }
         }
 
         if (allRows.isEmpty()) {
@@ -2688,5 +2700,186 @@ private fun sportIconFuzzy(sport: String): ImageVector {
         s.contains("motor") || s.contains("racing") -> Icons.Filled.SportsMotorsports
         s.contains("wheelchair") -> Icons.AutoMirrored.Filled.Accessible
         else -> Icons.Filled.FitnessCenter
+    }
+}
+
+// MARK: - "Looks like a workout" detail (fork)
+
+/**
+ * Fork: what an unsaved suggested stretch looked like, so the wearer can tell brisk walking from a real
+ * session before choosing Save it or Not a workout. Every figure is read over exactly the suggested
+ * window: the heart-rate curve and zones from the same reads a saved session uses, steps from the strap's
+ * counter, and calories from the same HR model. Save passes the calories shown here into the saved row.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AutoWorkoutDetailSheet(
+    vm: AppViewModel,
+    startSec: Long,
+    endSec: Long,
+    avgBpm: Int,
+    peakBpm: Int,
+    onSave: (energyKcal: Int?) -> Unit,
+    onNotWorkout: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var hrCurve by remember(startSec) { mutableStateOf<List<HrBucket>>(emptyList()) }
+    var zoneMinutes by remember(startSec) { mutableStateOf<List<Double>?>(null) }
+    var steps by remember(startSec) { mutableStateOf<Int?>(null) }
+    var kcal by remember(startSec) { mutableStateOf<Int?>(null) }
+    var loaded by remember(startSec) { mutableStateOf(false) }
+    LaunchedEffect(startSec, endSec) {
+        hrCurve = vm.workoutHrBuckets(startSec, endSec, AUTO_DETECT_HR_SOURCE, vm.deviceId)
+        zoneMinutes = vm.workoutZoneMinutes(startSec, endSec, AUTO_DETECT_HR_SOURCE, vm.deviceId)
+        steps = vm.workoutSteps(startSec, endSec)
+        kcal = vm.workoutWindowCalories(startSec, endSec)
+        loaded = true
+    }
+    val fullDate = remember(startSec) {
+        DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", Locale.getDefault())
+            .withZone(ZoneId.systemDefault()).format(Instant.ofEpochSecond(startSec))
+    }
+    val spm = autoWorkoutStepsPerMinute(steps, startSec, endSec)
+    val hardShare = autoWorkoutHardShare(zoneMinutes)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Palette.surfaceOverlay,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.AutoMirrored.Filled.DirectionsRun,
+                    contentDescription = null,
+                    tint = Palette.accent,
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Possible workout", style = NoopType.title2, color = Palette.textPrimary)
+                    Text(fullDate, style = NoopType.footnote, color = Palette.textTertiary)
+                }
+            }
+            CardDivider()
+            DetailRow("Time", timeRangeLabel(startSec, endSec))
+            DetailRow("Duration", durationLabel((endSec - startSec).toDouble()))
+            DetailRow("Avg HR", "$avgBpm bpm")
+            DetailRow("Peak HR", "$peakBpm bpm")
+            DetailRow("Calories", kcal?.let { "about ${grouped(it.toDouble())} kcal" } ?: if (loaded) "–" else "…")
+            DetailRow("Steps", steps?.let { "${grouped(it.toDouble())} steps" } ?: if (loaded) "No step count" else "…")
+            spm?.let { DetailRow("Pace", "$it steps a minute") }
+
+            if (hrCurve.size > 1) {
+                val hrValues = remember(hrCurve) { hrCurve.map { it.avgBpm } }
+                val hrTimes = remember(hrCurve) { hrCurve.map { it.bucket } }
+                val context = LocalContext.current
+                val profile = remember { ProfileStore.from(context.applicationContext) }
+                val zoneSet = remember(profile.hrMax, profile.hrZoneThresholds) { profile.hrZoneSet }
+                val zoneColors = remember(hrCurve, zoneSet) {
+                    hrCurve.map { bucket ->
+                        val zone = zoneSet.zoneNumber(bucket.avgBpm)
+                        if (zone > 0) Palette.hrZoneColor(zone) else Palette.textTertiary
+                    }
+                }
+                val lo = hrValues.minOrNull()?.roundToInt() ?: 0
+                val hi = hrValues.maxOrNull()?.roundToInt() ?: 0
+                CardDivider()
+                Overline("Heart rate")
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(
+                        modifier = Modifier.width(Metrics.chartAxisLabelWidth).height(Metrics.compactChartHeight),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                        horizontalAlignment = Alignment.End,
+                    ) {
+                        Text(hi.toString(), style = NoopType.footnote, color = Palette.textTertiary)
+                        Text(uiString(R.string.today_unit_bpm), style = NoopType.footnote, color = Palette.textSecondary)
+                        Text(lo.toString(), style = NoopType.footnote, color = Palette.textTertiary)
+                    }
+                    Spacer(Modifier.width(Metrics.space6))
+                    LineChart(
+                        values = hrValues,
+                        modifier = Modifier.weight(1f).height(Metrics.compactChartHeight),
+                        color = Palette.effortColor,
+                        fill = true,
+                        selectionEnabled = true,
+                        selectionLabelTextSize = NoopType.body.fontSize,
+                        timestamps = hrTimes,
+                        pointColors = zoneColors,
+                        formatValue = { value ->
+                            val zone = zoneSet.zoneNumber(value)
+                            "${value.roundToInt()} bpm" + if (zone > 0) " · Z$zone" else ""
+                        },
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth().padding(start = Metrics.chartAxisLabelWidth + Metrics.space6)) {
+                    Text(timeLabel(hrTimes.first()), modifier = Modifier.weight(1f), style = NoopType.footnote,
+                        color = Palette.textTertiary, maxLines = 1)
+                    Text(timeLabel(hrTimes.last()), modifier = Modifier.weight(1f), style = NoopType.footnote,
+                        color = Palette.textTertiary, textAlign = TextAlign.End, maxLines = 1)
+                }
+            } else if (loaded) {
+                Text("No heart-rate curve is stored for this stretch.", style = NoopType.footnote, color = Palette.textTertiary)
+            }
+
+            zoneMinutes?.let { z ->
+                val total = z.sum()
+                if (total > 0.0) {
+                    CardDivider()
+                    Overline("HR zones")
+                    SegmentBar(
+                        segments = z.mapIndexed { i, m -> Palette.hrZoneColor(i + 1) to (m / total).toFloat() },
+                        modifier = Modifier.fillMaxWidth(),
+                        height = 24.dp,
+                    )
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        z.forEachIndexed { i, m -> ZoneStat(i + 1, m, total, Modifier.weight(1f)) }
+                    }
+                }
+            }
+
+            CardDivider()
+            Overline("Walk or workout?")
+            val facts = buildList {
+                hardShare?.let { add("${(it * 100).roundToInt()}% of this time was in zone 3 or higher.") }
+                spm?.let { add("You took about $it steps a minute.") }
+            }
+            if (facts.isNotEmpty()) {
+                Text(facts.joinToString(" "), style = NoopType.subhead, color = Palette.textPrimary)
+            }
+            Text(
+                "Brisk walking usually sits around 100 to 130 steps a minute with heart rate mostly in zones 1 " +
+                    "and 2. A run or a harder session usually goes past 140 steps a minute or spends real time " +
+                    "in zone 3 and up. Strength work or cycling can show a high heart rate with few steps.",
+                style = NoopType.footnote,
+                color = Palette.textTertiary,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Metrics.space12),
+            ) {
+                NoopButton(
+                    text = uiString(R.string.l10n_auto_workout_nudge_save_it_01d23661),
+                    kind = NoopButtonKind.Primary,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSave(kcal) },
+                )
+                NoopButton(
+                    text = uiString(R.string.l10n_auto_workout_nudge_not_a_workout_15c5f784),
+                    kind = NoopButtonKind.Secondary,
+                    modifier = Modifier.weight(1f),
+                    onClick = onNotWorkout,
+                )
+            }
+        }
     }
 }

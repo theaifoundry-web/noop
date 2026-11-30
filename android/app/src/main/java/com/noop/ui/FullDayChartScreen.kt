@@ -218,7 +218,7 @@ fun FullDayChartScreen(vm: AppViewModel, onBack: () -> Unit) {
         // METRIC PILLS — horizontally scrollable so all six fit on a phone.
         Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
             SegmentedPillControl(
-                items = TimelineMetric.entries.toList(),
+                items = TimelineMetric.entries.filter { it != TimelineMetric.Spo2 },
                 selection = metric,
                 label = { it.title },
                 onSelect = { metric = it; window = null },

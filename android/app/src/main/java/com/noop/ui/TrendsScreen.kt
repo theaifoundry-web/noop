@@ -195,18 +195,9 @@ fun TrendsScreen(vm: AppViewModel) {
             }
         }
 
-        // --- Week in review , the Charge / Effort / Rest trio in NOOP's pip language (PipBar +
-        // CountUpText), mirroring the iOS TrendsView.weekInReview card. White count-up numbers over
-        // segmented count-up bars; self-hides when none of the three carry a window mean. ---
-        item {
-            WeekInReviewCard(
-                charge = recovery,
-                effort = strain,
-                rest = rest,
-                effortScale = effortScale,
-                modifier = Modifier.staggeredAppear(index = 1),
-            )
-        }
+        // Fork: the second "Week in review" card (Charge / Effort / Sleep pips) is gone. It repeated the
+        // digest right above, and its numbers were averages over the RANGE picker (3 months by default) while
+        // the title said "week", so the two "week" cards could disagree.
 
         // --- Range control ---
         item {

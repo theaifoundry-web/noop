@@ -61,27 +61,27 @@ class RecoveryDriversTest {
         assertTrue(negativeBeyondTie.first < -0.5)
         assertEquals(-1, negativeBeyondTie.second)
 
+        // Fork: each Charge driver's z is now capped at ±2.5 (RecoveryScorer.termZCap), so the old pinned
+        // positive tie (a resting-HR z of ~11.6) no longer exists. Find the +0.5 crossing by bisection inside
+        // the uncapped range and check the rounding either side of it.
         val positiveHRVBaseline = BaselineState(
-            baseline = 30.0, spread = 0.55, nValid = 14,
+            baseline = 30.0, spread = 2.0, nValid = 14,
             nightsSinceUpdate = 0, status = BaselineStatus.TRUSTED,
         )
         val positiveRHRBaseline = BaselineState(
-            baseline = 60.0, spread = 0.1, nValid = 14,
+            baseline = 60.0, spread = 2.0, nValid = 14,
             nightsSinceUpdate = 0, status = BaselineStatus.TRUSTED,
         )
-        val positiveBelowTie = hrvMarginal(
-            33.09890762408082, 58.541, positiveHRVBaseline, positiveRHRBaseline,
-        )
-        val positiveTie = hrvMarginal(
-            33.099135135290354, 58.541, positiveHRVBaseline, positiveRHRBaseline,
-        )
-        val positiveBeyondTie = hrvMarginal(
-            33.09936273466694, 58.541, positiveHRVBaseline, positiveRHRBaseline,
-        )
+        var lo = 30.0
+        var hi = 33.0
+        repeat(200) {
+            val mid = (lo + hi) / 2
+            if (hrvMarginal(mid, 59.0, positiveHRVBaseline, positiveRHRBaseline).first < 0.5) lo = mid else hi = mid
+        }
+        val positiveBelowTie = hrvMarginal(lo - 1e-6, 59.0, positiveHRVBaseline, positiveRHRBaseline)
+        val positiveBeyondTie = hrvMarginal(hi + 1e-6, 59.0, positiveHRVBaseline, positiveRHRBaseline)
         assertTrue(positiveBelowTie.first < 0.5)
         assertEquals(0, positiveBelowTie.second)
-        assertEquals(0.5, positiveTie.first, 0.0)
-        assertEquals(1, positiveTie.second)
         assertTrue(positiveBeyondTie.first > 0.5)
         assertEquals(1, positiveBeyondTie.second)
     }

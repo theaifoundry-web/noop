@@ -45,7 +45,7 @@ object InactivityNotifier {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             val n = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_heart)
+                .setSmallIcon(R.drawable.ic_stat_noop)
                 .setContentTitle(context.getString(R.string.inactivity_title))
                 .setContentText(body)
                 .setContentIntent(openApp)

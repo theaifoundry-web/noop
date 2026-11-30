@@ -186,7 +186,7 @@ object BatteryAlertNotifier {
             ensureChannel(context)
             val label = com.noop.analytics.BatteryEstimator.label(remainingHours)
             val n = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_heart)
+                .setSmallIcon(R.drawable.ic_stat_noop)
                 .setContentTitle(context.getString(R.string.battery_runtime_title))
                 .setContentText(context.getString(R.string.battery_runtime_body, label))
                 .setContentIntent(openAppIntent(context))
@@ -230,7 +230,7 @@ object BatteryAlertNotifier {
             if (!decision.fire || lastSocPct == null || lastTsSec == null) return
             ensureChannel(context)
             val n = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_heart)
+                .setSmallIcon(R.drawable.ic_stat_noop)
                 .setContentTitle(context.getString(R.string.battery_stale_title))
                 .setContentText(
                     context.getString(
@@ -266,7 +266,7 @@ object BatteryAlertNotifier {
             )
             if (decision.fireLow) {
                 val n = NotificationCompat.Builder(context, CHANNEL_ID)
-                    .setSmallIcon(R.drawable.ic_stat_heart)
+                    .setSmallIcon(R.drawable.ic_stat_noop)
                     .setContentTitle(context.getString(R.string.battery_low_title))
                     .setContentText(context.getString(R.string.battery_low_body))
                     .setContentIntent(openAppIntent(context))
@@ -278,7 +278,7 @@ object BatteryAlertNotifier {
             }
             if (decision.fireFull) {
                 val n = NotificationCompat.Builder(context, CHANNEL_ID)
-                    .setSmallIcon(R.drawable.ic_stat_heart)
+                    .setSmallIcon(R.drawable.ic_stat_noop)
                     .setContentTitle(context.getString(R.string.battery_full_title))
                     .setContentText(context.getString(R.string.battery_full_body))
                     .setContentIntent(openAppIntent(context))
@@ -333,7 +333,7 @@ object BatteryAlertNotifier {
             ensureChannel(context)
             val body = context.getString(R.string.battery_critical_body, currPct)
             val n = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_heart)
+                .setSmallIcon(R.drawable.ic_stat_noop)
                 .setContentTitle(context.getString(R.string.battery_critical_title))
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -396,7 +396,7 @@ object BatteryAlertNotifier {
                 com.noop.analytics.BatteryEstimator.label(runway.requiredHours),
             )
             val n = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_heart)
+                .setSmallIcon(R.drawable.ic_stat_noop)
                 .setContentTitle(context.getString(R.string.battery_bedtime_title))
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))

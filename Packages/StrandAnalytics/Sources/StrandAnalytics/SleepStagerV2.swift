@@ -651,6 +651,60 @@ public enum SleepStagerV2 {
         for i in feats.indices {
             seq[i]["rem"]! -= remLatencyGuard(feats[i].minutesSinceOnset - originMin)
         }
-        return viterbi(seq)
+        let capped = capRemShare(seq, viterbi(seq))
+        let lead = hrConfirmedOnsetIndex(feats.map { $0.hr })
+        return lead == 0 ? capped : capped.enumerated().map { $0.offset < lead ? "awake" : $0.element }
+    }
+
+    /// Ceiling on REM as a share of asleep epochs (adult REM ≈ 20-25 % of total sleep). Above it the REM
+    /// log-emission is lowered uniformly by the smallest offset (16-step bisection on [0, 8]) that brings the
+    /// share back under it; a night at or under the ceiling stages byte-identically. Mirrors Kotlin.
+    static let remShareCap = 0.28
+
+    static func remShare(_ labels: [String]) -> Double {
+        let asleep = labels.filter { $0 != "awake" }.count
+        return asleep == 0 ? 0 : Double(labels.filter { $0 == "rem" }.count) / Double(asleep)
+    }
+
+    static func capRemShare(_ seq: [[String: Double]], _ labels: [String]) -> [String] {
+        if remShare(labels) <= remShareCap { return labels }
+        func shifted(_ d: Double) -> [[String: Double]] {
+            seq.map { m in var c = m; c["rem"]! -= d; return c }
+        }
+        var lo = 0.0, hi = 8.0
+        var best: [String]?
+        for _ in 0..<16 {
+            let mid = (lo + hi) / 2
+            let l = viterbi(shifted(mid))
+            if remShare(l) <= remShareCap { best = l; hi = mid } else { lo = mid }
+        }
+        return best ?? viterbi(shifted(hi))
+    }
+
+    /// HR-confirmed sleep onset: when the window opens clearly elevated (`onsetElevatedRatio` x the night's
+    /// median HR), leading epochs before the first 5-min HR mean `onsetDropRatio` below the opening level
+    /// are relabelled awake, capped at `onsetMaxEpochs` (60 min). Lying still while awake does not lower HR,
+    /// and the motion-quiescent clamp otherwise stages that stretch as sleep. Mirrors Kotlin exactly.
+    static let onsetOpeningEpochs = 20
+    static let onsetElevatedRatio = 1.10
+    static let onsetDropRatio = 0.95
+    static let onsetWindowEpochs = 10
+    static let onsetMaxEpochs = 120
+
+    static func hrConfirmedOnsetIndex(_ hr: [Double?]) -> Int {
+        let present = hr.compactMap { $0 }.sorted()
+        if present.count < onsetOpeningEpochs * 2 { return 0 }
+        let median = present[present.count / 2]
+        let opening = hr.prefix(onsetOpeningEpochs).compactMap { $0 }
+        if opening.isEmpty { return 0 }
+        let openMean = opening.reduce(0, +) / Double(opening.count)
+        if openMean < median * onsetElevatedRatio { return 0 }
+        let threshold = openMean * onsetDropRatio
+        let limit = min(onsetMaxEpochs, hr.count)
+        for i in 0..<limit {
+            let w = hr[i..<min(i + onsetWindowEpochs, hr.count)].compactMap { $0 }
+            if !w.isEmpty && w.reduce(0, +) / Double(w.count) <= threshold { return i }
+        }
+        return limit
     }
 }

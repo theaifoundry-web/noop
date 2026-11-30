@@ -589,6 +589,9 @@ fun SettingsScreen(
      * need to send the user back through the picker.
      */
     var oversizeRestore by remember { mutableStateOf<Pair<android.net.Uri, String>?>(null) }
+    var oversizeMerge by remember { mutableStateOf(true) }
+    // Fork: the picked backup waiting for "Add to my data" or "Replace".
+    var pendingImportChoice by remember { mutableStateOf<android.net.Uri?>(null) }
     // #1014 family: a failed import/export ends on a multi-sentence message whose LAST clause is the
     // part the reader can act on. A Toast truncated it, so what survived was the SQLite banner and
     // nothing else. Held here and shown in a dialog instead.
@@ -731,9 +734,6 @@ fun SettingsScreen(
     var workoutKeepScreenOn by remember {
         mutableStateOf(NoopPrefs.of(context).getBoolean("workoutKeepScreenOn", false))
     }
-    // Live Sessions (beta) — gates the Today "Start session" entry. Unlike its section-mates this is a
-    // BETA feature flag, default ON (`live_sessions_beta`, see LiveSessionPrefs); off hides the entry.
-    var liveSessionsBeta by remember { mutableStateOf(LiveSessionPrefs.enabled(context)) }
 
     // Display preferences. The original system remains the body choice; exercise distance/pace has an
     // independent override. SharedPreferences isn't reactive, so both mirror into local state.
@@ -854,29 +854,45 @@ fun SettingsScreen(
         }
     }
 
+    // Fork: one runner for every restore path. Both "Add to my data" (merge) and "Replace" end in an
+    // automatic restart (#57), because the foreground strap service keeps the process alive and the
+    // UI would otherwise keep reading the closed database, which looks exactly like "nothing loaded".
+    fun runImport(uri: android.net.Uri, merge: Boolean, allowOversize: Boolean) {
+        backupBusy = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                if (merge) DataBackup.mergeFrom(context, uri, allowOversize)
+                else DataBackup.importFrom(context, uri, allowOversize)
+            }
+            when (result) {
+                is DataBackup.ImportResult.NeedsRestart -> {
+                    val summary = DataBackup.lastMergeSummary
+                    val msg = if (merge && summary != null) {
+                        "Backup added (${summary.rowsAdded} new records). Restarting NOOP…"
+                    } else {
+                        "Backup restored. Restarting NOOP…"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    AppRestart.restart(context)
+                }
+                is DataBackup.ImportResult.Failed -> { backupBusy = false; backupFailure = result.message }
+                // #1807: refused ONLY for size, which is recoverable — offer to go ahead rather than
+                // ending on a Toast the user can do nothing about.
+                is DataBackup.ImportResult.TooLarge -> {
+                    backupBusy = false
+                    oversizeMerge = merge
+                    oversizeRestore = uri to result.message
+                }
+            }
+        }
+    }
+
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
-        if (uri == null) { backupBusy = false; return@rememberLauncherForActivityResult }
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                DataBackup.importFrom(context, uri)
-            }
-            backupBusy = false
-            when (result) {
-                is DataBackup.ImportResult.NeedsRestart -> Toast.makeText(
-                    context,
-                    "Backup imported. Fully close and reopen NOOP for it to take effect.",
-                    Toast.LENGTH_LONG,
-                ).show()
-                is DataBackup.ImportResult.Failed -> backupFailure = result.message
-                // #1807: refused ONLY for size, which is recoverable — offer to go ahead rather than
-                // ending on a Toast the user can do nothing about. The cap is a decompression guard
-                // against a hostile archive; a backup they just picked out of their own files is not
-                // that threat, and refusing outright strands real history.
-                is DataBackup.ImportResult.TooLarge -> oversizeRestore = uri to result.message
-            }
-        }
+        backupBusy = false
+        if (uri == null) return@rememberLauncherForActivityResult
+        pendingImportChoice = uri
     }
 
     // Modern Photo Picker for the optional profile photo (no READ_EXTERNAL_STORAGE permission needed).
@@ -3400,18 +3416,7 @@ fun SettingsScreen(
                         NoopPrefs.of(context).edit().putBoolean("workoutKeepScreenOn", it).apply()
                     },
                 )
-                SettingsRowDivider()
-                // BETA + default ON (the one exception to this section's off-by-default rule): the flag
-                // gates the Today entry so anyone can wave the beta away here with one flip.
-                SettingsToggleRow(
-                    title = uiString(R.string.l10n_settings_screen_live_sessions_beta_2ca3a97f),
-                    detail = "Silence-first strap coaching during workouts.",
-                    checked = liveSessionsBeta,
-                    onCheckedChange = {
-                        liveSessionsBeta = it
-                        LiveSessionPrefs.setEnabled(context, it)
-                    },
-                )
+                // Fork: the Live sessions (beta) toggle is gone with the feature.
                 SettingsRowDivider()
                 SettingsToggleRow(
                     title = uiString(R.string.l10n_settings_screen_stress_check_ins_haptic_bf2746ba),
@@ -3519,6 +3524,40 @@ fun SettingsScreen(
             BackupFailureDialog(message = failure, onDismiss = { backupFailure = null })
         }
 
+        pendingImportChoice?.let { pickedUri ->
+            AlertDialog(
+                onDismissRequest = { pendingImportChoice = null },
+                containerColor = Palette.surfaceOverlay,
+                title = { Text("Restore this backup", style = NoopType.title2, color = Palette.textPrimary) },
+                text = {
+                    Text(
+                        "Add to my data (recommended): brings back everything in the backup and keeps " +
+                            "everything already on this phone, so nothing recorded since is lost.\n\n" +
+                            "Replace: wipes this phone's NOOP data and puts the backup in its place.\n\n" +
+                            "NOOP restarts by itself when it's done.",
+                        style = NoopType.subhead, color = Palette.textSecondary,
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        pendingImportChoice = null
+                        runImport(pickedUri, merge = true, allowOversize = false)
+                    }) { Text("Add to my data", style = NoopType.body, color = Palette.accent) }
+                },
+                dismissButton = {
+                    Row {
+                        TextButton(onClick = {
+                            pendingImportChoice = null
+                            runImport(pickedUri, merge = false, allowOversize = false)
+                        }) { Text("Replace", style = NoopType.body, color = Palette.statusCritical) }
+                        TextButton(onClick = { pendingImportChoice = null }) {
+                            Text(uiString(R.string.l10n_settings_screen_cancel_77dfd213), style = NoopType.body, color = Palette.textSecondary)
+                        }
+                    }
+                },
+            )
+        }
+
         oversizeRestore?.let { (pendingUri, pendingMessage) ->
             AlertDialog(
                 onDismissRequest = { oversizeRestore = null },
@@ -3531,24 +3570,7 @@ fun SettingsScreen(
                 confirmButton = {
                     TextButton(onClick = {
                         oversizeRestore = null
-                        backupBusy = true
-                        scope.launch {
-                            val again = withContext(Dispatchers.IO) {
-                                DataBackup.importFrom(context, pendingUri, allowOversize = true)
-                            }
-                            backupBusy = false
-                            when (again) {
-                                is DataBackup.ImportResult.NeedsRestart -> Toast.makeText(
-                                    context,
-                                    "Backup imported. Fully close and reopen NOOP for it to take effect.",
-                                    Toast.LENGTH_LONG,
-                                ).show()
-                                // Same reason as the first attempt: these carry a next step, and a Toast
-                                // is where a next step goes to be truncated.
-                                is DataBackup.ImportResult.Failed -> backupFailure = again.message
-                                is DataBackup.ImportResult.TooLarge -> backupFailure = again.message
-                            }
-                        }
+                        runImport(pendingUri, merge = oversizeMerge, allowOversize = true)
                     }) {
                         Text(
                             uiString(R.string.l10n_settings_screen_restore_3cbe6d6b),

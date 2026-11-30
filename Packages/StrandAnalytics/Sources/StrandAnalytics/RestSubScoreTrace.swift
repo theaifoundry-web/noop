@@ -110,9 +110,8 @@ extension AnalyticsEngine.Rest {
         func clamp01(_ x: Double) -> Double { max(0.0, min(1.0, x)) }
         func r2(_ x: Double) -> Double { (x * 100.0).rounded() / 100.0 }
 
-        let needSeconds = max(needHours, 0.1) * 3600.0
-        let durationScore = clamp01(tstSeconds / needSeconds)
-        let efficiencyScore = clamp01(efficiency)
+        let durationScore = durationCredit(tstSeconds: tstSeconds, needHours: needHours)
+        let efficiencyScore = efficiencyCredit(efficiency)
         let deepFactor: Double = {
             guard let deep = deepSeconds, tstSeconds > 0, deepShareTarget > 0 else { return 1.0 }
             let adequacy = clamp01((deep / tstSeconds) / deepShareTarget)

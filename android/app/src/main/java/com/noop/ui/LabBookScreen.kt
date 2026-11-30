@@ -208,6 +208,14 @@ fun LabBookScreen(vm: AppViewModel) {
         }
         }
 
+        // Fork: AI report upload (blood test / smart scale), body-composition trends and blood age.
+        item { ReportUploadCard(vm) { reloadSeq++ } }
+        item { BodyCompositionCard(markers) }
+        item {
+            val profile = remember { ProfileStore.from(context) }
+            BloodAgeCard(markers, profile.age, profile.heightCm, profile.sex)
+        }
+
         // Import entry — the Phase-2 markers CSV importer (LabMarkerCsvImport): (date, marker,
         // value, unit) rows with tolerant headers, catalog + custom marker mapping, and
         // skip-and-count on anything unreadable. Twin of LabBookView's importCard.
@@ -636,7 +644,7 @@ private val LAB_SIGNALS = listOf(
     LabSignal("rhr", "Resting Heart Rate", "my-whoop"),
     LabSignal("hrv", "Heart Rate Variability", "my-whoop"),
     LabSignal("recovery", "Charge", "my-whoop"),
-    LabSignal("sleep_performance", "Rest", "my-whoop"),
+    LabSignal("sleep_performance", "Sleep score", "my-whoop"),
     LabSignal("sleep_total_min", "Asleep Time", "my-whoop"),
     LabSignal("strain", "Effort", "my-whoop"),
     LabSignal("skin_temp", "Skin Temperature", "my-whoop"),

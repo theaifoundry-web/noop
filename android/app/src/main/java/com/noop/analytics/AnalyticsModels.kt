@@ -284,6 +284,8 @@ data class DayResult(
      * proxy (duration-vs-need 0.50 + efficiency 0.20 + restorative 0.20 + consistency 0.10).
      */
     val rest: Double? = null,
+    /** Fork: median heart rate in the 30 min before the main night's onset (see [SleepTiming]). */
+    val preSleepHr: Double? = null,
     /**
      * Wear-gated mean in-bed skin temperature (°C) for this night, or null when no worn in-bed
      * samples were available. Baseline-INDEPENDENT (like avgHrv): the caller seeds a personal

@@ -30,6 +30,9 @@
     <string name="nav_compare">对比</string>
     <string name="nav_health">健康档案</string>
     <string name="nav_hydration">水分补充</string>
+    <string name="nav_nutrition">营养</string>
+    <string name="nav_weekly_reports">Weekly reports</string>
+    <string name="action_log_food">记录饮食或饮水</string>
     <string name="nav_vital_signs">体征</string>
     <string name="nav_lab_book">实验室</string>
     <string name="nav_rhythm">节律</string>
@@ -2130,6 +2133,7 @@
     <string name="today_source_on_device">设备端</string>
     <string name="vo2max_method_nes">设备端 · Nes 2011</string>
     <string name="vo2max_method_uth">设备端 · Uth 2004</string>
+    <string name="vo2max_method_jackson">设备端 · Jackson 1990</string>
     <string name="vo2max_method_unknown">设备端 · 方法未知</string>
     <string name="today_source_whoop">WHOOP</string>
     <string name="today_source_apple_health">Apple 健康</string>
@@ -2847,4 +2851,7 @@
     <string name="raw_diag_ecg_probe_running">此腕带上可能仍在采集。结论会写入 strap log。</string>
     <string name="today_customize_live_session_availability">在设置中启用Live Sessions 实时记录或有正在进行的训练时，今天会显示此部分。</string>
     <string name="l10n_app_changelog_today_your_way_heart_rate_any_5e1308b3">自定义「今天」页面、任何应用都能读取的心率，以及意大利语</string>
+    <string name="today_section_light_window">Light window</string>
+    <string name="today_section_stand_up">Morning stand-up check</string>
+    <string name="nav_stand_up">Stand-up check</string>
 </resources>

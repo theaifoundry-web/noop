@@ -276,10 +276,13 @@ class SleepStagerV2Test {
         val golden = listOf(
             Triple(0L, 5070L, "deep"),
             Triple(5070L, 5310L, "light"),
-            Triple(5310L, 5550L, "rem"),
-            Triple(5550L, 10740L, "light"),
-            Triple(10740L, 16290L, "rem"),
-            Triple(16290L, 21600L, "wake"))
+            // The synthetic night stages ~36% REM before the REM-share cap (0.28); the cap trims the REM runs.
+            Triple(5310L, 5520L, "rem"),
+            Triple(5520L, 10740L, "light"),
+            Triple(10740L, 11010L, "rem"),
+            Triple(11010L, 13320L, "light"),
+            Triple(13320L, 16200L, "rem"),
+            Triple(16200L, 21600L, "wake"))
         assertEquals("segment count", golden.size, segs.size)
         for (k in golden.indices) {
             assertEquals("seg $k start", start + golden[k].first, segs[k].start)
@@ -458,5 +461,25 @@ class SleepStagerV2Test {
         // A zeroed entry must reach the lattice as a large finite penalty, never -Inf.
         val lp = ln(maxOf(SleepStagerV2.transition["awake"]!!["deep"]!!, 1e-9))
         assertTrue("a zeroed transition must not produce a non-finite log-weight", lp.isFinite())
+    }
+
+    // REM share ceiling (mirrors Swift SleepStagerV2Tests)
+    @Test fun remShareCountsRemOverAsleepEpochs() {
+        org.junit.Assert.assertEquals(0.5, SleepStagerV2.remShare(listOf("rem", "light", "awake", "awake")), 1e-9)
+        org.junit.Assert.assertEquals(0.0, SleepStagerV2.remShare(listOf("awake", "awake")), 1e-9)
+        org.junit.Assert.assertEquals(0.28, SleepStagerV2.remShareCap, 1e-9)
+    }
+
+    // HR-confirmed onset (mirrors Swift SleepStagerV2Tests)
+    @Test fun hrConfirmedOnsetTrimsElevatedOpening() {
+        // 20 min at 72 bpm (awake, still), then 6 h at 55 bpm: onset lands where the 5-min mean first
+        // drops 5 % below the opening (a few epochs early, as the 5-min window straddles the drop).
+        val awakeOpen = List(40) { 72.0 } + List(720) { 55.0 }
+        val k = SleepStagerV2.hrConfirmedOnsetIndex(awakeOpen)
+        org.junit.Assert.assertTrue("trims about 20 min, got $k", k in 30..40)
+        // Opening already at sleeping HR: untouched.
+        org.junit.Assert.assertEquals(0, SleepStagerV2.hrConfirmedOnsetIndex(List(760) { 55.0 }))
+        // Never drops: capped at 60 min.
+        org.junit.Assert.assertEquals(120, SleepStagerV2.hrConfirmedOnsetIndex(List(200) { 72.0 } + List(560) { 55.0 }))
     }
 }

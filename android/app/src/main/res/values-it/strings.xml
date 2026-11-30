@@ -35,6 +35,9 @@
     <string name="nav_compare">Confronta</string>
     <string name="nav_health">Salute</string>
     <string name="nav_hydration">Idratazione</string>
+    <string name="nav_nutrition">Nutrizione</string>
+    <string name="nav_weekly_reports">Weekly reports</string>
+    <string name="action_log_food">Registra cibo o acqua</string>
     <string name="nav_vital_signs">Segni vitali</string>
     <string name="nav_lab_book">Quaderno di laboratorio</string>
     <string name="nav_rhythm">Ritmo</string>
@@ -2275,6 +2278,7 @@
     <string name="today_source_on_device">Sul dispositivo</string>
     <string name="vo2max_method_nes">Sul dispositivo · Nes 2011</string>
     <string name="vo2max_method_uth">Sul dispositivo · Uth 2004</string>
+    <string name="vo2max_method_jackson">Sul dispositivo · Jackson 1990</string>
     <string name="vo2max_method_unknown">Sul dispositivo · Metodo sconosciuto</string>
     <string name="today_source_whoop">Whoop</string>
     <string name="today_source_apple_health">Apple Health</string>
@@ -2845,4 +2849,7 @@
     <string name="raw_diag_ecg_probe_running">Una acquisizione potrebbe essere ancora attiva su questo strap. Il verdetto va nello strap log.</string>
     <string name="today_customize_live_session_availability">Compare oggi se le sessioni in diretta sono attivate nelle Impostazioni o una sessione è attiva.</string>
     <string name="l10n_app_changelog_today_your_way_heart_rate_any_5e1308b3">Oggi a modo tuo, frequenza cardiaca leggibile da ogni app e l\'italiano</string>
+    <string name="today_section_light_window">Light window</string>
+    <string name="today_section_stand_up">Morning stand-up check</string>
+    <string name="nav_stand_up">Stand-up check</string>
 </resources>

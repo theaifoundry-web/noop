@@ -799,6 +799,11 @@ object AnalyticsEngine {
         // Replaces the bare efficiency proxy: duration-vs-personal-need 0.50 + efficiency 0.20 +
         // restorative (deep+REM)/asleep 0.20 + consistency 0.10. Stored under the sleep_performance
         // key. null when there is no asleep time. (Charge/Effort/Rest)
+        // Fork: pre-sleep heart rate for the wind-down term, from the main night's onset.
+        val preSleepHr: Double? = primarySession?.let { p ->
+            SleepTiming.preSleepHr(hr.map { it.ts.toLong() to it.bpm }, p.start)
+        }
+        val windDown = SleepTiming.windDownCredit(preSleepHr, restingHRDaily?.toDouble())
         val rest: Double? = if (matched.isEmpty()) null else RestScorer.rest(
             asleepSeconds = tstS,
             efficiency = efficiency,
@@ -806,6 +811,7 @@ object AnalyticsEngine {
             remSeconds = remS,
             sleepNeedHours = sleepNeedHours,
             consistency = sleepConsistency,
+            windDown = windDown,
         )
         // #345: gravity-sparse computed ONCE — reused by the sleep-motion trace below AND the Rest
         // confidence guard, so the two can never diverge and isGravitySparse runs only once per day.
@@ -845,7 +851,8 @@ object AnalyticsEngine {
 
         // ── Recovery / Charge ─────────────────────────────────────────────────
         var recovery: Double? = null
-        val hrvVal = avgHRVDaily
+        // Fork: a night the wearer left out of Charge has no HRV to score (see ChargeHrvExclusions).
+        val hrvVal = ChargeHrvExclusions.hrvForCharge(day, avgHRVDaily)
         val rhrVal = restingHRDaily
         val hrvBase = baselines.hrv
         if (hrvVal != null && rhrVal != null && hrvBase != null) {
@@ -1089,6 +1096,7 @@ object AnalyticsEngine {
             recovery = recovery,
             strain = strain,
             rest = rest,
+            preSleepHr = preSleepHr,
             nightlySkinTempC = nightlySkinTempC,
             chargeConfidence = chargeConfidence,
             effortConfidence = effortConfidence,
@@ -1547,11 +1555,25 @@ object AnalyticsEngine {
  */
 object RestScorer {
 
-    /** Component weights (sum 1.0 when all present). Byte-identical to Swift. */
-    const val wDuration: Double = 0.50
-    const val wEfficiency: Double = 0.20
+    /**
+     * Component weights (sum 1.0 when all present).
+     *
+     * Fork re-weighting (Android only, so no longer byte-identical to Swift):
+     *  - CONSISTENCY now measures real bed and wake TIMES (see [SleepTiming]) and rises 0.10 -> 0.15.
+     *    Sleep regularity predicts mortality more strongly than duration in UK Biobank accelerometry
+     *    (Windred et al. 2024, SLEEP), and bedtime variability over ~90 min carries cardiometabolic risk
+     *    (Huang & Redline 2019, MESA).
+     *  - WIND-DOWN (new, 0.10): how far the heart rate falls from the half hour before sleep to the
+     *    sleeping resting rate. A blunted overnight fall ("non-dipping", under 10%) is tied to poorer sleep
+     *    and higher cardiovascular risk; a higher pre-sleep heart rate predicts longer sleep onset and less
+     *    deep sleep. Dropped and renormalised when the pre-sleep window has no heart rate.
+     *  - Duration 0.50 -> 0.40 and efficiency 0.20 -> 0.15 make room. Duration stays the largest term.
+     */
+    const val wDuration: Double = 0.40
+    const val wEfficiency: Double = 0.15
     const val wRestorative: Double = 0.20
-    const val wConsistency: Double = 0.10
+    const val wConsistency: Double = 0.15
+    const val wWindDown: Double = 0.10
 
     /** Default personal sleep need (hours) before any recent-average refinement. */
     const val defaultSleepNeedHours: Double = 8.0
@@ -1628,6 +1650,65 @@ object RestScorer {
     const val NEUTRAL_CONSISTENCY: Double = 0.5
 
     /**
+     * Duration credit curve. A night at or below [durationZeroRatio] of need earns nothing; credit then
+     * rises linearly to full at need. The old straight ratio gave a 4 h night half the duration points and
+     * a 6 h night three quarters, which kept every score high: short sleep (under 7 h for adults, AASM/SRS
+     * consensus) is a real deficit, not a 75 % night. Swift twin: `Rest.durationCredit`.
+     */
+    const val durationZeroRatio: Double = 0.5
+
+    fun durationCredit(asleepSeconds: Double, needHours: Double): Double {
+        val ratio = asleepSeconds / (maxOf(needHours, 0.1) * 3600.0)
+        return ((ratio - durationZeroRatio) / (1.0 - durationZeroRatio)).coerceIn(0.0, 1.0)
+    }
+
+    /**
+     * Efficiency credit curve anchored to the National Sleep Foundation sleep-quality indicators (Ohayon
+     * et al. 2017): efficiency <= 74 % does not indicate good sleep, >= 85 % does. Credit is 0 at
+     * [efficiencyZero], half at 85 %, full at [efficiencyFull]. The old straight percentage handed a poor
+     * 75 % night 15 of the 20 points; wrist trackers also read efficiency about 4 points high against
+     * polysomnography (Kanady et al. 2020), so only a near-unbroken night earns full credit. Swift twin.
+     */
+    const val efficiencyZero: Double = 0.75
+    const val efficiencyFull: Double = 0.95
+
+    fun efficiencyCredit(efficiency: Double): Double =
+        ((efficiency - efficiencyZero) / (efficiencyFull - efficiencyZero)).coerceIn(0.0, 1.0)
+
+    /** Fork: restorative credit 0..1 exactly as [rest] computes it (deep+REM share × deep adequacy). */
+    fun restorativeCredit(asleepSeconds: Double, deepSeconds: Double, remSeconds: Double): Double {
+        if (asleepSeconds <= 0.0) return 0.0
+        val share = (deepSeconds + remSeconds) / asleepSeconds
+        val deepAdequacy = ((deepSeconds / asleepSeconds) / deepShareTarget).coerceIn(0.0, 1.0)
+        val deepFactor = deepFloorFactor + (1.0 - deepFloorFactor) * deepAdequacy
+        return (min(1.0, share / restorativeTargetShare) * deepFactor).coerceIn(0.0, 1.0)
+    }
+
+    /** Fork: one Rest component for the breakdown view. [maxPoints] is its share of 100 for this night. */
+    data class RestPart(val key: String, val label: String, val credit: Double, val maxPoints: Double, val missing: Boolean = false) {
+        val points: Double get() = credit * maxPoints
+        val lost: Double get() = maxPoints - points
+    }
+
+    /** Fork: the parts that add up to [rest] for the same inputs (same renormalisation when wind-down is missing). */
+    fun parts(
+        asleepSeconds: Double, efficiency: Double, deepSeconds: Double, remSeconds: Double,
+        sleepNeedHours: Double?, consistency: Double?, windDown: Double?,
+    ): List<RestPart> {
+        if (asleepSeconds <= 0.0) return emptyList()
+        val scale = if (windDown != null) 1.0 else 1.0 / (1.0 - wWindDown)
+        val need = (sleepNeedHours ?: defaultSleepNeedHours).coerceAtLeast(0.1)
+        return buildList {
+            add(RestPart("duration", "Time asleep vs your need", durationCredit(asleepSeconds, need), wDuration * 100 * scale))
+            add(RestPart("efficiency", "Time asleep in bed (efficiency)", efficiencyCredit(efficiency), wEfficiency * 100 * scale))
+            add(RestPart("restorative", "Deep + REM sleep", restorativeCredit(asleepSeconds, deepSeconds, remSeconds), wRestorative * 100 * scale))
+            add(RestPart("consistency", "Regular bed and wake times", (consistency ?: NEUTRAL_CONSISTENCY).coerceIn(0.0, 1.0),
+                wConsistency * 100 * scale, missing = consistency == null))
+            if (windDown != null) add(RestPart("winddown", "Heart rate wind-down before sleep", windDown.coerceIn(0.0, 1.0), wWindDown * 100))
+        }
+    }
+
+    /**
      * Rest composite [0,100], or null when there is no asleep time.
      *
      * @param asleepSeconds total sleep time (TST) for the night, seconds.
@@ -1644,17 +1725,18 @@ object RestScorer {
         remSeconds: Double,
         sleepNeedHours: Double? = null,
         consistency: Double? = null,
+        /** Fork: wind-down credit 0..1 from [SleepTiming.windDownCredit]; null drops the term. */
+        windDown: Double? = null,
     ): Double? {
         if (asleepSeconds <= 0.0) return null
 
-        val asleepHours = asleepSeconds / 3600.0
         // Parity: Swift Rest.composite and Kotlin's own subScoreLine both floor need at 0.1 h (not 1e-9).
         val needHours = (sleepNeedHours ?: defaultSleepNeedHours).coerceAtLeast(0.1)
 
-        // Duration vs personal need (clamped at 100 — sleeping past need does not over-credit).
-        val durationScore = min(100.0, asleepHours / needHours * 100.0)
-        // Efficiency (0..1 → 0..100), clamped.
-        val efficiencyScore = (efficiency * 100.0).coerceIn(0.0, 100.0)
+        // Duration vs personal need on the credit curve (0 at half of need, full at need, never above).
+        val durationScore = durationCredit(asleepSeconds, needHours) * 100.0
+        // Efficiency on the NSF-anchored credit curve (0 at 75 %, full at 95 %).
+        val efficiencyScore = efficiencyCredit(efficiency) * 100.0
         // Restorative share vs healthy target (clamped at 100), then scaled by a gentle deep-adequacy
         // factor in [deepFloorFactor, 1]: full once deep ≥ target share, ramping to the floor as
         // deep → 0, so a near-zero-deep night loses up to half this term (~10 pts) — honest, not
@@ -1668,10 +1750,15 @@ object RestScorer {
         // Rest.composite EXACTLY (parity is required; Swift adds a neutral term, it does NOT drop +
         // renormalize). Weights sum to 1.0 so the weighted sum is already on 0..100.
         val consistencyScore = ((consistency ?: NEUTRAL_CONSISTENCY) * 100.0).coerceIn(0.0, 100.0)
-        val weighted = wDuration * durationScore +
+        val base = wDuration * durationScore +
             wEfficiency * efficiencyScore +
             wRestorative * restorativeScore +
             wConsistency * consistencyScore
+        val weighted = if (windDown != null) {
+            base + wWindDown * (windDown.coerceIn(0.0, 1.0) * 100.0)
+        } else {
+            base / (1.0 - wWindDown)
+        }
         return (weighted * 100.0).roundToInt() / 100.0
     }
 
@@ -1734,9 +1821,8 @@ object RestScorer {
     ): String {
         fun clamp01(x: Double) = maxOf(0.0, minOf(1.0, x))
         fun r2(x: Double) = Math.round(x * 100.0) / 100.0
-        val needSeconds = maxOf(needHours, 0.1) * 3600.0
-        val durationScore = clamp01(tstSeconds / needSeconds)
-        val efficiencyScore = clamp01(efficiency)
+        val durationScore = durationCredit(tstSeconds, needHours)
+        val efficiencyScore = efficiencyCredit(efficiency)
         val deepFactor = if (deepSeconds != null && tstSeconds > 0 && deepShareTarget > 0) {
             val adequacy = clamp01((deepSeconds / tstSeconds) / deepShareTarget)
             deepFloorFactor + (1.0 - deepFloorFactor) * adequacy
@@ -1766,17 +1852,26 @@ object RestScorer {
      * truth so the persisted sleep_performance series and the Charge "Rest quality" term agree. Mirrors
      * Swift `AnalyticsEngine.Rest.composite(daily:)`.
      */
-    fun restFromDaily(daily: DailyMetric, consistency: Double? = null): Double? {
+    fun restFromDaily(
+        daily: DailyMetric,
+        consistency: Double? = null,
+        sleepNeedHours: Double? = null,
+        windDown: Double? = null,
+    ): Double? {
         val tstMin = daily.totalSleepMin ?: return null
         val eff = daily.efficiency ?: return null
         if (tstMin <= 0.0) return null
+        // Fork: a caller that passes none of the extra inputs gets the ones the engine stored for that
+        // night, so every screen shows the same Rest the engine persisted.
+        val stored = if (consistency == null && sleepNeedHours == null && windDown == null) RestInputs.get(daily.day) else null
         return rest(
             asleepSeconds = tstMin * 60.0,
             efficiency = eff,
             deepSeconds = (daily.deepMin ?: 0.0) * 60.0,
             remSeconds = (daily.remMin ?: 0.0) * 60.0,
-            sleepNeedHours = null,
-            consistency = consistency,
+            sleepNeedHours = sleepNeedHours ?: stored?.needHours,
+            consistency = consistency ?: stored?.consistency,
+            windDown = windDown ?: stored?.windDown,
         )
     }
 }

@@ -191,6 +191,10 @@ fun StressScreen(vm: AppViewModel, onBreathe: () -> Unit = {}) {
     // Rebuild the model only when the inputs (days, stored) actually change — the
     // derivation is O(n) over the full history, so we memoize on the inputs.
     val model = remember(days, stored) { StressModel.build(days, stored) }
+    // Fork: today's stress, resolved ONCE from the daytime read (or the morning read before there is one).
+    val reading = remember(model, daytime) {
+        StressToday.resolve(model?.score, daytime?.dayMean, daytime?.scored?.size ?: 0)
+    }
 
     LazyScreenScaffold(
         title = uiString(R.string.l10n_stress_screen_stress_bad33342),
@@ -207,7 +211,7 @@ fun StressScreen(vm: AppViewModel, onBreathe: () -> Unit = {}) {
     ) {
         when {
             model != null -> StressContent(
-                model, daytime, daytimeUsesPersonalBaseline, stressIndex, freqHrv, onBreathe,
+                model, reading, daytime, daytimeUsesPersonalBaseline, stressIndex, freqHrv, onBreathe,
             )
             !storedLoaded -> item { StressLoading() }
             else -> item { StressEmpty() }
@@ -298,6 +302,7 @@ private suspend fun loadDaytimeCore(
 // `Arrangement.spacedBy` — identical to the eager ColumnScope it replaced.
 private fun androidx.compose.foundation.lazy.LazyListScope.StressContent(
     model: StressModel,
+    reading: StressToday.Reading?,
     daytime: DaytimeStress.Result?,
     daytimeUsesPersonalBaseline: Boolean,
     stressIndex: StressIndex.Components?,
@@ -308,7 +313,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.StressContent(
     //     (the needle/semicircle gauge is gone, matching the iOS redesign: a big WHITE
     //     CountUpText value with "of 3" + the band word beside it, over a band-tinted
     //     PipBar on the 0…3 scale. Flat, crisp, no needle, no gauge, no glow, no scenic).
-    item { StressHeroCard(model, modifier = Modifier.staggeredAppear(0)) }
+    item { StressHeroCard(model, reading, daytime, modifier = Modifier.staggeredAppear(0)) }
 
     // 1b · ADVANCED HRV readouts (additive, on-demand). A separate, clearly-labelled card shown
     //      only when at least one engine returned a value. It sits BELOW the hero and never alters
@@ -324,7 +329,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.StressContent(
             verticalArrangement = Arrangement.spacedBy(Metrics.gap),
         ) {
             SectionHeader("Today", overline = "Markers", trailing = "vs 30-day baseline")
-            StressTiles(model)
+            StressTiles(model, reading)
         }
     }
 
@@ -351,10 +356,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.StressContent(
     }
 
     // 4 · Trend over the chosen window.
-    item { StressTrendSection(model, modifier = Modifier.staggeredAppear(3)) }
+    item { StressTrendSection(model, reading, modifier = Modifier.staggeredAppear(3)) }
 
     // 5 · Transparency — how the number is built.
-    item { StressMethodologyCard(model, modifier = Modifier.staggeredAppear(4)) }
+    item { StressMethodologyCard(model, reading, modifier = Modifier.staggeredAppear(4)) }
 }
 
 // MARK: - Liquid hero tokens (the liquid restyle)
@@ -375,10 +380,22 @@ private val LIQUID_HERO_RADIUS = 26.dp
 // translucent-black hero surface so the vessel + white number stay crisp over the day-of-sky.
 
 @Composable
-private fun StressHeroCard(model: StressModel, modifier: Modifier = Modifier) {
-    val bandColor = StressRamp.color(model.score)
+private fun StressHeroCard(
+    model: StressModel,
+    reading: StressToday.Reading?,
+    daytime: DaytimeStress.Result?,
+    modifier: Modifier = Modifier,
+) {
+    // Fork: the hero shows the resolved reading (daytime average once there is one), not the morning read.
+    val score = reading?.score ?: model.score
+    val band = reading?.band ?: model.band
+    val explanation = if (reading != null && reading.source == StressToday.Source.DAYTIME && daytime != null) {
+        val levels = daytime.scored.mapNotNull { it.level }
+        StressToday.daytimeExplanation(reading, highHours = levels.count { it >= 2.0 }, calmHours = levels.count { it < 1.0 }, morning = model)
+    } else model.explanation
+    val bandColor = StressRamp.color(score)
     // The vessel fills on the SAME 0–3 scale the score uses (score / 3 → 0..1), tinted by the live band.
-    val fraction = (model.score / 3.0).coerceIn(0.0, 1.0)
+    val fraction = (score / 3.0).coerceIn(0.0, 1.0)
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -396,7 +413,7 @@ private fun StressHeroCard(model: StressModel, modifier: Modifier = Modifier) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Overline("Stress monitor", modifier = Modifier.weight(1f))
-                StatePill(model.band.title, tone = model.band.tone, showsDot = true)
+                StatePill(band.title, tone = band.tone, showsDot = true)
             }
 
             // The liquid vessel + the count-up value rolled over it, with "of 3" + the band word beside.
@@ -413,8 +430,8 @@ private fun StressHeroCard(model: StressModel, modifier: Modifier = Modifier) {
                         .semantics {
                             contentDescription = uiString(
                                 R.string.stress_score_accessibility,
-                                String.format(Locale.US, "%.1f", model.score),
-                                model.band.title,
+                                String.format(Locale.US, "%.1f", score),
+                                band.title,
                             )
                         },
                     contentAlignment = Alignment.Center,
@@ -428,7 +445,7 @@ private fun StressHeroCard(model: StressModel, modifier: Modifier = Modifier) {
                     // Count-up value over the vessel — white, tabular, a soft shadow for legibility, and
                     // hit-transparent so the tap reaches the vessel (splash). Mirrors HeroScoreVessel.
                     CountUpText(
-                        value = model.score,
+                        value = score,
                         format = { String.format(Locale.US, "%.1f", it) },
                         style = NoopType.number(30f, weight = FontWeight.Bold)
                             .copy(shadow = Shadow(color = Color.Black.copy(alpha = 0.5f), offset = Offset(0f, 1f), blurRadius = 6f)),
@@ -443,7 +460,7 @@ private fun StressHeroCard(model: StressModel, modifier: Modifier = Modifier) {
                 ) {
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(
-                            model.band.title,
+                            band.title,
                             style = NoopType.display(30f),
                             color = bandColor,
                         )
@@ -455,7 +472,8 @@ private fun StressHeroCard(model: StressModel, modifier: Modifier = Modifier) {
                         )
                     }
                     Text(
-                        uiString(R.string.l10n_stress_screen_on_the_0_3_autonomic_load_8a0d5107),
+                        reading?.basis?.let { "$it, on the 0-3 scale" }
+                            ?: uiString(R.string.l10n_stress_screen_on_the_0_3_autonomic_load_8a0d5107),
                         style = NoopType.footnote,
                         color = Palette.textTertiary,
                     )
@@ -464,7 +482,7 @@ private fun StressHeroCard(model: StressModel, modifier: Modifier = Modifier) {
 
             // One plain-English line, full width under the vessel row.
             Text(
-                model.explanation,
+                explanation,
                 style = NoopType.subhead,
                 color = Palette.textSecondary,
             )
@@ -1298,16 +1316,18 @@ private fun hourLabel(hour: Int): String {
 // MARK: - 2 · Today's tiles (uniform grid)
 
 @Composable
-private fun StressTiles(model: StressModel) {
+private fun StressTiles(model: StressModel, reading: StressToday.Reading?) {
+    val score = reading?.score ?: model.score
+    val band = reading?.band ?: model.band
     val tiles = listOf<@Composable (Modifier) -> Unit>(
         { m ->
             // Today's stress value, with its band as the caption.
             StatTile(
                 modifier = m,
                 label = uiString(R.string.l10n_stress_screen_stress_bad33342),
-                value = String.format(Locale.US, "%.1f", model.score),
-                caption = "of 3 · ${model.band.title}",
-                accent = StressRamp.color(model.score),
+                value = String.format(Locale.US, "%.1f", score),
+                caption = "of 3 · ${band.title}" + if (reading?.source == StressToday.Source.DAYTIME) " · so far today" else " · this morning",
+                accent = StressRamp.color(score),
             )
         },
         { m ->
@@ -1333,10 +1353,11 @@ private fun StressTiles(model: StressModel) {
             )
         },
         { m ->
-            // Estimated calm time — share of recent days spent in the LOW band.
+            // Calm DAYS — how many recent days sat in the calm band (a count of days, not hours, so it
+            // can't be read against today's Time-in-band hours).
             StatTile(
                 modifier = m,
-                label = uiString(R.string.l10n_stress_screen_calm_time_fa546d52),
+                label = "Calm days",
                 value = model.calmTimeValue,
                 caption = model.calmTimeCaption,
                 accent = StressRamp.CALM,
@@ -1413,9 +1434,12 @@ private fun MarkerTile(
 // MARK: - 3 · Trend (range-controlled)
 
 @Composable
-private fun StressTrendSection(model: StressModel, modifier: Modifier = Modifier) {
+private fun StressTrendSection(model: StressModel, reading: StressToday.Reading?, modifier: Modifier = Modifier) {
     var range by remember { mutableStateOf(StressRange.Month) }
-    val points = remember(model, range) { model.windowedTrend(range) }
+    // Fork: today's point is the same resolved reading the hero and the "Today" figure show.
+    val points = remember(model, range, reading) {
+        StressToday.trendWithToday(model.windowedTrend(range), reading, java.time.LocalDate.now().toString())
+    }
     // #1600: derived ONCE per window, not per recomposition. `windowedTrend` now returns points rather
     // than bare values, so the two projections the card needs are mapped here beside the memo they come
     // from — otherwise each recomposition of a scrubbing chart rebuilds both lists.
@@ -1463,7 +1487,7 @@ private fun StressTrendSection(model: StressModel, modifier: Modifier = Modifier
                     )
                     HorizontalDivider(color = Palette.hairline)
                     Row(modifier = Modifier.fillMaxWidth()) {
-                        TrendFooterItem("Today", String.format(Locale.US, "%.1f", model.score))
+                        TrendFooterItem("Today", reading?.scoreText ?: String.format(Locale.US, "%.1f", model.score))
                         TrendFooterItem("Average", String.format(Locale.US, "%.1f", avg))
                         TrendFooterItem("Days", points.size.toString())
                     }
@@ -1510,12 +1534,15 @@ private fun androidx.compose.foundation.layout.RowScope.TrendFooterItem(label: S
 // MARK: - 4 · Methodology (transparency)
 
 @Composable
-private fun StressMethodologyCard(model: StressModel, modifier: Modifier = Modifier) {
+private fun StressMethodologyCard(model: StressModel, reading: StressToday.Reading?, modifier: Modifier = Modifier) {
     NoopCard(tint = Palette.stressColor, modifier = modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Overline("How this is computed")
             Text(
-                if (model.usingStored) {
+                if (reading?.source == StressToday.Source.DAYTIME) {
+                    "Today's value is the average of your scored waking hours so far (the timeline above). Before " +
+                        "there are ${StressToday.MIN_DAYTIME_HOURS} scored hours, it is the morning read below, and past days on the trend use the morning read."
+                } else if (model.usingStored) {
                     "Today's value is your recorded daily stress score (0-3)."
                 } else {
                     "Stress is derived from two autonomic signals."
@@ -1530,8 +1557,8 @@ private fun StressMethodologyCard(model: StressModel, modifier: Modifier = Modif
             )
             HorizontalDivider(color = Palette.hairline)
             Row(modifier = Modifier.fillMaxWidth()) {
-                BandLegend("0-1", "LOW", StressRamp.CALM)
-                BandLegend("1-2", "MEDIUM", StressRamp.STEADY)
+                BandLegend("0-1", "CALM", StressRamp.CALM)
+                BandLegend("1-2", "MODERATE", StressRamp.STEADY)
                 BandLegend("2-3", "HIGH", StressRamp.TENSE)
             }
         }
@@ -1623,8 +1650,9 @@ private fun StressEmpty() {
 // MARK: - Stress band
 
 internal enum class StressBand(val title: String, val tone: StrandTone) {
-    Low("LOW", StrandTone.Positive),
-    Medium("MEDIUM", StrandTone.Warning),
+    // Fork: the same words as the Time-in-band bars (Calm / Moderate / High), same thresholds.
+    Low("CALM", StrandTone.Positive),
+    Medium("MODERATE", StrandTone.Warning),
     High("HIGH", StrandTone.Critical);
 
     companion object {
@@ -1779,9 +1807,8 @@ internal class StressModel private constructor(
                 calmCaption = "needs history"
             } else {
                 val calm = recent.count { it.value < 1.0 }
-                val pct = (calm.toDouble() / recent.size * 100).roundToInt()
-                calmValue = "$pct%"
-                calmCaption = "low-stress days · ${recent.size}d"
+                calmValue = "$calm of ${recent.size}"
+                calmCaption = "recent days in the calm band"
             }
 
             return StressModel(

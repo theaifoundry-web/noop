@@ -38,10 +38,16 @@ public enum VitalityEngine {
         public var rmssd: Double?              // ms, nocturnal HRV
         public var rmssdNorm: Double?          // age/sex-normative RMSSD (the reference)
         public var steps: Double?              // mean daily steps
+        public var bmi: Double?                // kg/m² from the profile; nil drops the factor
+        /// True when `restingHR` is the SLEEPING resting HR; it is lifted to an awake equivalent
+        /// (`FitnessAgeEngine.sleepingToSeatedRhrOffsetBpm`) before meeting the 65 bpm reference.
+        public var restingHRIsSleeping: Bool
         public init(chronoAge: Double, restingHR: Double? = nil, vo2max: Double? = nil,
                     expectedVO2max: Double? = nil, sleepHours: Double? = nil,
                     sleepConsistency: Double? = nil, rmssd: Double? = nil,
-                    rmssdNorm: Double? = nil, steps: Double? = nil) {
+                    rmssdNorm: Double? = nil, steps: Double? = nil,
+                    bmi: Double? = nil, restingHRIsSleeping: Bool = false) {
+            self.bmi = bmi; self.restingHRIsSleeping = restingHRIsSleeping
             self.chronoAge = chronoAge; self.restingHR = restingHR; self.vo2max = vo2max
             self.expectedVO2max = expectedVO2max; self.sleepHours = sleepHours
             self.sleepConsistency = sleepConsistency; self.rmssd = rmssd
@@ -119,7 +125,8 @@ public enum VitalityEngine {
     ///   • Steps: ~12% per 1,000 steps/day up to ~7k, diminishing to ~11k (pooled step-mortality meta).
     public static func contributions(_ inputs: Inputs) -> [Contribution] {
         var out: [Contribution] = []
-        if let rhr = inputs.restingHR {
+        if let rawRhr = inputs.restingHR {
+            let rhr = inputs.restingHRIsSleeping ? FitnessAgeEngine.seatedEquivalentRhr(rawRhr) : rawRhr
             out.append(Contribution(key: "rhr", label: "Resting heart rate",
                                     lnHazard: ((rhr - 65) / 10) * 0.100))
         }
@@ -147,7 +154,18 @@ public enum VitalityEngine {
             out.append(Contribution(key: "steps", label: "Daily steps",
                                     lnHazard: clamp(deficit, -4, 4) * 0.064))
         }
+        if let b = inputs.bmi, b > 0 {
+            // Above 25 kg/m² each +5 carries HR ≈ 1.31 (Global BMI Mortality Collaboration, Lancet 2016).
+            // One-sided, capped at 40. Mirrors Kotlin.
+            out.append(Contribution(key: "bmi", label: "Body mass index",
+                                    lnHazard: ((clamp(b, 25, 40) - 25) / 5) * 0.270))
+        }
         return out
+    }
+
+    /// BMI (kg/m²) from profile weight/height, or nil when either is unset. Mirrors Kotlin.
+    public static func bmiOrNil(weightKg: Double, heightCm: Double) -> Double? {
+        weightKg > 0 && heightCm > 0 ? FitnessAgeEngine.bmi(weightKg: weightKg, heightCm: heightCm) : nil
     }
 
     /// Full Vitality + Body Age. Returns nil until at least `minFactors` inputs are present.

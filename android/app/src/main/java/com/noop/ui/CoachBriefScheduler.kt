@@ -192,7 +192,7 @@ object CoachBriefScheduler {
             ensureChannel(context)
             val body = oneLineSummary(text)
             val n = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_heart)
+                .setSmallIcon(R.drawable.ic_stat_noop)
                 .setContentTitle(context.getString(R.string.coach_brief_title))
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -216,7 +216,7 @@ object CoachBriefScheduler {
             if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
             ensureChannel(context)
             val n = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_heart)
+                .setSmallIcon(R.drawable.ic_stat_noop)
                 .setContentTitle(context.getString(R.string.coach_brief_unavailable_title))
                 .setContentText(context.getString(R.string.coach_brief_unavailable_body))
                 .setContentIntent(

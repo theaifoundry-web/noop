@@ -35,6 +35,19 @@ object ChargeBaselines {
     const val windowDays: Int = 21
 
     /**
+     * Minimum asleep minutes for an own night to feed a Charge baseline. A day whose only sleep is a short
+     * nap (an evening doze on the day a strap is first paired, say) carries a daytime-like resting HR and
+     * HRV; folded in as a "night" it drags every baseline toward wakefulness, so every real night after it
+     * scores near the top of the range. Such a day is a missing night for the fold (skip-and-hold), while
+     * the day itself is still scored. A night with no sleep total (an HR-only fallback) is kept.
+     */
+    const val minBaselineSleepMin: Double = 180.0
+
+    /** [value] when the night is long enough to feed a baseline (see [minBaselineSleepMin]), else null. */
+    fun baselineNightValue(value: Double?, totalSleepMin: Double?): Double? =
+        if (totalSleepMin != null && totalSleepMin < minBaselineSleepMin) null else value
+
+    /**
      * One metric's nightly history for a Charge baseline, oldest first, ready for
      * [Baselines.foldHistory] with day keys, plus the counts the diagnostic line reports.
      */
@@ -50,7 +63,56 @@ object ChargeBaselines {
         val ownValidNights: Int,
         /** Imported nights this history carries (0 once the own nights have taken over). */
         val importedNights: Int,
+        /** Fork: the factor the imported nights were multiplied by to put them on the own nights' level
+         *  (see [levelMatchScale]), or null when they were folded as stored (no import, handed off, no own
+         *  night to match against, or level matching switched off). */
+        val importScale: Double? = null,
     )
+
+    /**
+     * Fork: the factor that puts imported nights on the level of the wearer's own nights, or null when it
+     * cannot be measured.
+     *
+     * Why: an imported night was measured by another device or another algorithm. A Health Connect row is
+     * whatever wrote to Health Connect (a Pixel Watch, say), and a WHOOP export uses WHOOP's single
+     * last-deep-sleep window, while NOOP's own value is a whole-night (or all-deep-window) average. The
+     * levels differ by a factor, not by noise: one wearer's Health Connect HRV sat near 61 ms while NOOP's
+     * own nights read 114-120 ms, and the Health Connect resting HR near 68 bpm against NOOP's 45. Folded
+     * as stored, the seeded baseline scored every own night as a huge improvement and pinned Charge at 97.
+     *
+     * The rule: the own nights set the LEVEL, the imported nights only lend their night-to-night SHAPE
+     * (spread and trend) until the own nights can stand alone. Ratio of medians, because both HRV and resting
+     * HR differ between methods roughly in proportion, and a median ignores one odd night on either side.
+     * Only values inside the metric's plausible range count, on or after [baselineEpoch], so the factor is
+     * read from exactly the nights the fold will use.
+     */
+    internal fun levelMatchScale(
+        importedValues: List<Pair<String, Double?>>,
+        ownValues: List<Pair<String, Double?>>,
+        cfg: MetricCfg,
+        baselineEpoch: Double,
+    ): Double? {
+        val usable = { day: String, v: Double? ->
+            v != null && v.isFinite() && v >= cfg.minVal && v <= cfg.maxVal && onOrAfterEpoch(day, baselineEpoch)
+        }
+        val own = ownValues.filter { usable(it.first, it.second) }.map { it.second!! }
+        val imp = importedValues.filter { usable(it.first, it.second) }.map { it.second!! }
+        if (own.isEmpty() || imp.isEmpty()) return null
+        val impLevel = HrvAnalyzer.median(imp)
+        if (!(impLevel > 0.0)) return null
+        val scale = HrvAnalyzer.median(own) / impLevel
+        return if (scale.isFinite() && scale > 0.0) scale else null
+    }
+
+    /** Whether [day] survives the fold's epoch cut: the same UTC start-of-day test [Baselines.foldHistory]
+     *  applies, so the level is read from the nights the fold keeps. An unparseable day is kept, as there. */
+    private fun onOrAfterEpoch(day: String, baselineEpoch: Double): Boolean {
+        if (baselineEpoch <= 0.0) return true
+        val dayStart = runCatching {
+            java.time.LocalDate.parse(day).atStartOfDay(java.time.ZoneOffset.UTC).toEpochSecond().toDouble()
+        }.getOrNull() ?: return true
+        return dayStart >= baselineEpoch
+    }
 
     /**
      * Build one metric's Charge history from the imported and own nights (#2525).
@@ -79,6 +141,7 @@ object ChargeBaselines {
         baselineEpoch: Double,
         windowDays: Int = ChargeBaselines.windowDays,
         handoffNights: Int = Baselines.minNightsTrust,
+        levelMatchImports: Boolean = true,
     ): History {
         val empty = History(emptyList(), emptyList(), seededByImport = false, ownValidNights = 0, importedNights = 0)
         if (windowDays <= 0) return empty
@@ -106,15 +169,25 @@ object ChargeBaselines {
         // imported night without a value leaves its day open too (`merged[day]` is null for an absent key and
         // for a null value alike), and the own night fills it. An own night without a value still registers
         // the day (a missing night), exactly as it would with no import. Mirrors Swift.
-        val merged = HashMap<String, Double?>(importedByDay)
+        //
+        // Fork: the imported nights are first put on the own nights' level (see [levelMatchScale]), so a
+        // different device's or algorithm's numbers cannot read as a change in the wearer. With no own night
+        // to match against yet, they are folded as stored, exactly as before.
+        val scale = if (levelMatchImports) {
+            levelMatchScale(importedByDay.entries.map { it.key to it.value }, ownKeys.zip(ownValues), cfg, baselineEpoch)
+        } else null
+        val merged = HashMap<String, Double?>()
+        for ((day, value) in importedByDay) merged[day] = if (scale != null && value != null) value * scale else value
         for ((day, value) in ownByDay) {
-            if (merged[day] != null) continue // an imported value wins
+            // An imported value wins a shared day only while it is folded as stored. Once level-matched it
+            // is a rescaled stand-in, and the night the strap actually measured is the better reading.
+            if (merged[day] != null && (scale == null || value == null)) continue
             merged[day] = value
         }
         val keys = merged.keys.sorted()
         return History(
             keys, keys.map { merged.getValue(it) }, seededByImport = true,
-            ownValidNights = ownValid, importedNights = importedByDay.size,
+            ownValidNights = ownValid, importedNights = importedByDay.size, importScale = scale,
         )
     }
 
@@ -149,8 +222,10 @@ object ChargeBaselines {
         val hrvCfg = Baselines.hrvCfg
         val rhrCfg = Baselines.restingHRCfg
         val respCfg = Baselines.respCfg
+        // Fork: nights the wearer left out of Charge are missing nights here, as in the engine's fold.
         val hrvHistory = history(
-            imported.map { it.day to it.avgHrv }, own.map { it.day to it.avgHrv },
+            imported.map { it.day to ChargeHrvExclusions.hrvForCharge(it.day, it.avgHrv) },
+            own.map { it.day to ChargeHrvExclusions.hrvForCharge(it.day, it.avgHrv) },
             anchorDay, hrvCfg, hrvEpoch,
         )
         val rhrHistory = history(
@@ -174,7 +249,7 @@ object ChargeBaselines {
     /**
      * The Recovery test-mode line naming what each Charge baseline was folded from this pass. Per metric,
      * `own/N` means the own nights alone, N of them valid; `seed/N+M` means N valid own nights still seeded by
-     * M imported nights. It reports only the composition the engine decided, not why the wearer's values
+     * M imported nights, with `xF` appended when those were level-matched by factor F. It reports only the composition the engine decided, not why the wearer's values
      * moved. Swift twin: `ChargeBaselines.logLine`, byte-identical.
      */
     fun logLine(
@@ -185,8 +260,15 @@ object ChargeBaselines {
         skin: History,
         windowDays: Int = ChargeBaselines.windowDays,
     ): String {
+        // Fork: a level-matched seed carries its factor (`seed/2+14x1.92`), so a log shows how far the
+        // imported nights were moved; an unscaled seed prints exactly as before.
         val part = { h: History ->
-            if (h.seededByImport) "seed/${h.ownValidNights}+${h.importedNights}" else "own/${h.ownValidNights}"
+            if (h.seededByImport) {
+                "seed/${h.ownValidNights}+${h.importedNights}" +
+                    (h.importScale?.let { "x" + String.format(java.util.Locale.US, "%.2f", it) } ?: "")
+            } else {
+                "own/${h.ownValidNights}"
+            }
         }
         return "charge baseline anchor=$anchorDay window=${windowDays}d hrv=${part(hrv)} " +
             "rhr=${part(restingHR)} resp=${part(resp)} skin=${part(skin)}"

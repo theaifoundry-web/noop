@@ -651,6 +651,72 @@ object SleepStagerV2 {
         for (i in feats.indices) {
             seq[i]["rem"] = seq[i]["rem"]!! - remLatencyGuard(feats[i].minutesSinceOnset - originMin)
         }
-        return viterbi(seq)
+        val capped = capRemShare(seq, viterbi(seq))
+        val lead = hrConfirmedOnsetIndex(feats.map { it.hr })
+        return if (lead == 0) capped else capped.mapIndexed { i, l -> if (i < lead) "awake" else l }
+    }
+
+    /**
+     * Ceiling on REM as a share of asleep epochs. Adult REM runs about 20-25 % of total sleep; the per-night
+     * z-scored REM emission has no such anchor, so a night whose HR-variability distribution is wide could
+     * hand REM 35-42 % (seen on a WHOOP 4.0 with 1 Hz motion, against a Pixel Watch reading of a normal
+     * share), which then saturated the Rest "restorative" term. Above the ceiling the REM log-emission is
+     * lowered uniformly by the smallest offset that brings the share back under it, so the epochs with the
+     * weakest REM evidence fall back to their next-best stage (almost always light). A night at or under
+     * the ceiling stages byte-identically. Swift twin: `SleepStagerV2.remShareCap`.
+     */
+    internal const val remShareCap = 0.28
+
+    internal fun remShare(labels: List<String>): Double {
+        val asleep = labels.count { it != "awake" }
+        return if (asleep == 0) 0.0 else labels.count { it == "rem" }.toDouble() / asleep
+    }
+
+    private fun capRemShare(seq: List<Map<String, Double>>, labels: List<String>): List<String> {
+        if (remShare(labels) <= remShareCap) return labels
+        fun shifted(d: Double) = seq.map { m -> HashMap(m).also { it["rem"] = it["rem"]!! - d } }
+        var lo = 0.0
+        var hi = 8.0
+        var best: List<String>? = null
+        repeat(16) {
+            val mid = (lo + hi) / 2.0
+            val l = viterbi(shifted(mid))
+            if (remShare(l) <= remShareCap) { best = l; hi = mid } else lo = mid
+        }
+        return best ?: viterbi(shifted(hi))
+    }
+
+    /**
+     * HR-confirmed sleep onset. Heart rate falls as a person falls asleep; lying still in bed while awake
+     * (reading, on the phone) does not lower it. The motion-quiescent clamp above stops a still epoch with a
+     * raised HR from voting awake, so a night that opens with a long still-but-awake stretch was staged as
+     * sleep from the first minute (seen on a WHOOP 4.0: HR held at the pre-bed level for 30-60 min after the
+     * window opened). When the window OPENS clearly elevated ([onsetElevatedRatio] x the night's median HR),
+     * the leading epochs before the first 5-min HR mean that sits [onsetDropRatio] below the opening level are
+     * relabelled awake, capped at [onsetMaxEpochs] (60 min, the NSF "poor" sleep-latency threshold). A night
+     * that opens at sleeping HR is untouched. Returns the count of leading epochs to relabel (0 = no change).
+     * Swift twin: `SleepStagerV2.hrConfirmedOnsetIndex`.
+     */
+    internal const val onsetOpeningEpochs = 20
+    internal const val onsetElevatedRatio = 1.10
+    internal const val onsetDropRatio = 0.95
+    internal const val onsetWindowEpochs = 10
+    internal const val onsetMaxEpochs = 120
+
+    internal fun hrConfirmedOnsetIndex(hr: List<Double?>): Int {
+        val present = hr.filterNotNull().sorted()
+        if (present.size < onsetOpeningEpochs * 2) return 0
+        val median = present[present.size / 2]
+        val opening = hr.take(onsetOpeningEpochs).filterNotNull()
+        if (opening.isEmpty()) return 0
+        val openMean = opening.sum() / opening.size
+        if (openMean < median * onsetElevatedRatio) return 0
+        val threshold = openMean * onsetDropRatio
+        val limit = minOf(onsetMaxEpochs, hr.size)
+        for (i in 0 until limit) {
+            val w = hr.subList(i, minOf(i + onsetWindowEpochs, hr.size)).filterNotNull()
+            if (w.isNotEmpty() && w.sum() / w.size <= threshold) return i
+        }
+        return limit
     }
 }

@@ -2122,7 +2122,7 @@ class WhoopRepository(
             mergeActivityFileSteps(
                 mergeDaily(imported = imported, computed = computed, userEditedDays = userEditedDays(edited)),
                 activityFile,
-            )
+            ).capChargeForDisplay()
         }
 
     /**
@@ -2152,7 +2152,7 @@ class WhoopRepository(
             mergeActivityFileSteps(
                 mergeDaily(imported = imported, computed = computed, userEditedDays = userEditedDays(edited)),
                 activityFile,
-            )
+            ).capChargeForDisplay()
         }
 
     /** Pooled user-edited sleep sessions across every computed source in the active∪canonical union, so a
@@ -3066,6 +3066,16 @@ class WhoopRepository(
          * bedtime-SCHEDULE span (a constant 450 min target on the reporter's Pixel) out of every sleep
          * surface while a session-grade import (WHOOP CSV / Xiaomi) still wins exactly as before.
          */
+        /** Fork: the highest Charge any screen shows. A body is never at a literal 100%, and a stored 100 from
+         *  before the per-driver cap (RecoveryScorer.termZCap) would otherwise keep showing until rescored. */
+        internal const val CHARGE_DISPLAY_MAX = 99.0
+
+        /** Fork: caps Charge for display at [CHARGE_DISPLAY_MAX]. Applied to the dashboard flows only. */
+        internal fun List<DailyMetric>.capChargeForDisplay(): List<DailyMetric> = map { d ->
+            val r = d.recovery
+            if (r != null && r > CHARGE_DISPLAY_MAX) d.copy(recovery = CHARGE_DISPLAY_MAX) else d
+        }
+
         internal fun mergeDaily(
             imported: List<DailyMetric>,
             computed: List<DailyMetric>,

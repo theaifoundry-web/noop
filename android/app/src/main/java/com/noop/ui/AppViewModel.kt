@@ -925,6 +925,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // (re)bonds. A smart-alarm time changed while the strap was away never reached it — the send
         // is gated on bond — so the strap kept the OLD time and fired at it (#59). Gated on enabled so
         // a disabled alarm doesn't disarm on every reconnect.
+        // Fork: one action per physical double tap. The old path compared lastEvent strings, so a second
+        // double tap with nothing in between ("DOUBLE_TAP(14)" twice) was silently dropped.
+        viewModelScope.launch {
+            ble.doubleTaps.collect { onStrapDoubleTap() }
+        }
+        // Fork: preload stored Rest inputs (timing consistency, need, wind-down) so screens that recompute
+        // Rest from a DailyMetric show the engine's number before the first analysis pass of this launch.
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val today = java.time.LocalDate.now()
+                com.noop.analytics.RestInputs.preload(repo, activeStrapId, today.minusDays(400).toString(), today.toString())
+            }
+            // Fork: write any finished week's report that's missing (after the inputs above are loaded).
+            runCatching { com.noop.analytics.WeeklyReportStore.generateMissing(getApplication(), repo, activeStrapId) }
+        }
         viewModelScope.launch {
             var lastBonded = false
             ble.state.collect { state ->
@@ -934,7 +949,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // still flowing keeps the median (matches AppModel.ingestHR's disconnect guard).
                 if (state.heartRate == null && state.rr.isEmpty()) resetSmoothing()
                 coachZone(state)
-                dispatchDoubleTap(state)
                 if (state.bonded && !lastBonded) {
                     // #59/#536: re-arm the strap on (re)bond. One reconcile covers BOTH the smart wake-alarm
                     // and the Buzz-WHOOP companion, arming the single slot to the earliest either wants (#5).
@@ -2319,6 +2333,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return if (scaled > 0) scaled else null
     }
 
+    /** Fork: estimated calories for an unsaved stretch (the "Looks like a workout" detail view), using the
+     *  same HR model and resting HR a saved session uses, over the strap HR the detector read. null when
+     *  the window has too little HR to estimate. */
+    suspend fun workoutWindowCalories(from: Long, to: Long): Int? {
+        if (to <= from) return null
+        val samples = runCatching { repository.hrSamplesUnion(deviceId, from, to) }.getOrDefault(emptyList())
+        if (samples.size < 2) return null
+        val restingHR = _today.value?.restingHr?.toDouble() ?: StrainScorer.defaultRestingHR
+        val kcal = Calories.estimateBoutCalories(samples, currentProfile(), profileStore.hrMax.toDouble(), restingHR).first
+        return kcal.roundToInt().takeIf { it > 0 }
+    }
+
     /** Save a retroactive / edited manual workout, then reload. [replacing] is the original on edit. */
     fun saveManualWorkout(row: WorkoutRow, replacing: WorkoutRow? = null) {
         viewModelScope.launch {
@@ -3194,11 +3220,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * [lastDispatchedEvent] guard a single tap would fire on every subsequent emission. Mirrors the iOS
      * AppModel.handleDoubleTap (which debounces on a 1.2s window over the same onDoubleTap closure).
      */
+    private fun onStrapDoubleTap() {
+        if (com.noop.notif.CallAlertController.isBuzzingCall()) return
+        val action = _doubleTapAction.value
+        if (action == DoubleTapAction.NONE) return
+        ble.externalLog("Double-tap -> ${action.label}")
+        runDoubleTapAction(action)
+    }
+
+    @Suppress("unused")
     private fun dispatchDoubleTap(state: LiveState) {
         val ev = state.lastEvent
         if (ev == lastDispatchedEvent) return       // not a fresh event since we last looked
         lastDispatchedEvent = ev
         if (ev == null || !ev.startsWith("DOUBLE_TAP")) return
+        // Fork: during a ringing call the double tap only silences the call buzz.
+        if (com.noop.notif.CallAlertController.isBuzzingCall()) return
         val action = _doubleTapAction.value
         if (action == DoubleTapAction.NONE) return
         ble.externalLog("Double-tap -> ${action.label}")

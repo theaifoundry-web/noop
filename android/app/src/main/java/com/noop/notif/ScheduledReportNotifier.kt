@@ -92,7 +92,7 @@ object ScheduledReportPolicy {
     fun morningCopy(chargePct: Int?, restPct: Int?): Pair<String, String>? {
         val parts = ArrayList<String>(2)
         chargePct?.let { parts.add("Charge $it") }
-        restPct?.let { parts.add("Rest $it") }
+        restPct?.let { parts.add("Sleep $it") }
         if (parts.isEmpty()) return null
         val title = "Good morning: last night's recap"
         val body = parts.joinToString(" · ") +
@@ -212,7 +212,7 @@ object ScheduledReportNotifier {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val n = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_heart)
+            .setSmallIcon(R.drawable.ic_stat_noop)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

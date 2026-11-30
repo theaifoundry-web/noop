@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -164,6 +165,13 @@ internal object NotifPrefs {
      *  (iOS can't observe another app's notifications). Default OFF. */
     const val ALARM_TIMER = "notif.alarmTimer"
 
+    /** Wrist alerts for EVERY notification the phone gets: once the master switch is on, the catch-all
+     *  covers every app, catalog or not, without a per-app opt-in. The user can still turn it off. */
+    const val ALL_OTHER_DEFAULT = true
+    /** Calls buzz by default once the master switch is on (native calls still need the phone
+     *  permission, which the Calls card asks for; VoIP rides notification access). */
+    const val CALLS_DEFAULT = true
+
     private fun prefs(ctx: Context) =
         ctx.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -194,10 +202,11 @@ internal object NotifPrefs {
         prefs(ctx).edit().putString("app.$id.pattern", pattern.name).apply()
 
     /** Buzz loop-count for [pkg] (for the notification listener; no NotifApp needed). Defaults to
-     *  Double if no per-app pattern was chosen. */
+     *  Single if no per-app pattern was chosen: on a WHOOP 4.0 every loop is one ramp of the alarm preset,
+     *  so one loop is the gentlest, shortest buzz the strap offers for an ordinary notification. */
     fun appLoops(ctx: Context, pkg: String): Int {
         val name = prefs(ctx).getString("app.$pkg.pattern", null)
-        return BuzzPattern.entries.firstOrNull { it.name == name }?.loops ?: BuzzPattern.Double.loops
+        return BuzzPattern.entries.firstOrNull { it.name == name }?.loops ?: BuzzPattern.Single.loops
     }
 
     fun callPattern(ctx: Context): BuzzPattern {
@@ -231,13 +240,13 @@ fun NotificationsSettingsScreen(vm: AppViewModel) {
     // Header settings, seeded from prefs once and written through on change.
     var masterEnabled by remember { mutableStateOf(NotifPrefs.getBool(context, NotifPrefs.MASTER, false)) }
     var onlyWhenWorn by remember { mutableStateOf(NotifPrefs.getBool(context, NotifPrefs.WORN, true)) }
-    var allOtherApps by remember { mutableStateOf(NotifPrefs.getBool(context, NotifPrefs.ALL_OTHER, false)) }
+    var allOtherApps by remember { mutableStateOf(NotifPrefs.getBool(context, NotifPrefs.ALL_OTHER, NotifPrefs.ALL_OTHER_DEFAULT)) }
     var quietHoursEnabled by remember { mutableStateOf(NotifPrefs.getBool(context, NotifPrefs.QUIET, false)) }
     var quietStartMinutes by remember { mutableStateOf(NotifPrefs.getInt(context, NotifPrefs.QUIET_START, 22 * 60)) }
     var quietEndMinutes by remember { mutableStateOf(NotifPrefs.getInt(context, NotifPrefs.QUIET_END, 7 * 60)) }
-    var callsEnabled by remember { mutableStateOf(NotifPrefs.getBool(context, NotifPrefs.CALLS_MASTER, false)) }
+    var callsEnabled by remember { mutableStateOf(NotifPrefs.getBool(context, NotifPrefs.CALLS_MASTER, NotifPrefs.CALLS_DEFAULT)) }
     var phoneCallsEnabled by remember { mutableStateOf(NotifPrefs.getBool(context, NotifPrefs.CALLS_PHONE, false)) }
-    var voipCallsEnabled by remember { mutableStateOf(NotifPrefs.getBool(context, NotifPrefs.CALLS_VOIP, false)) }
+    var voipCallsEnabled by remember { mutableStateOf(NotifPrefs.getBool(context, NotifPrefs.CALLS_VOIP, NotifPrefs.CALLS_DEFAULT)) }
     var alarmTimerEnabled by remember { mutableStateOf(NotifPrefs.getBool(context, NotifPrefs.ALARM_TIMER, false)) }
     var callsPattern by remember { mutableStateOf(NotifPrefs.callPattern(context)) }
     // Scheduled report notifications (#517) — opt-in, default OFF. SharedPreferences isn't reactive, so
@@ -359,6 +368,70 @@ fun NotificationsSettingsScreen(vm: AppViewModel) {
             onTest = { vm.buzz(loops = callsPattern.loops) },
         )
 
+        // Fork: band-level buzz feel (WHOOP 4.0). See com.noop.ble.HapticTuning for how it works.
+        AlertSection(
+            icon = Icons.Filled.GraphicEq,
+            title = "Buzz feel",
+            blurb = "How strong a single buzz feels on your WHOOP 4.0. This is changed on the band, not the phone. Double-tap the band while a call is buzzing to stop that call's buzzing.",
+        ) {
+            var strength by remember { mutableStateOf(com.noop.ble.HapticTuning.strength(context)) }
+            var style by remember { mutableStateOf(com.noop.ble.HapticTuning.style(context)) }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Strength", style = NoopType.subhead, color = Palette.textPrimary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.noop.ble.HapticTuning.Strength.entries.forEach { st ->
+                        PillButton(
+                            label = st.label + if (st == strength) " ✓" else "",
+                            icon = Icons.Filled.GraphicEq,
+                            enabled = true,
+                            onClick = {
+                                strength = st
+                                com.noop.ble.HapticTuning.setStrength(context, st)
+                                vm.buzz(loops = 1)
+                            },
+                        )
+                    }
+                }
+                Text("Gentle and Medium stop the buzz before it ramps up to full power. Alerts set to buzz 2 or more times always play at full strength.",
+                    style = NoopType.caption, color = Palette.textTertiary)
+                Text("Style", style = NoopType.subhead, color = Palette.textPrimary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.noop.ble.HapticTuning.STYLES.forEach { id ->
+                        PillButton(
+                            label = "$id" + if (id == style) " ✓" else "",
+                            icon = Icons.Filled.GraphicEq,
+                            enabled = true,
+                            onClick = {
+                                style = id
+                                com.noop.ble.HapticTuning.setStyle(context, id)
+                                vm.buzz(loops = 1)
+                            },
+                        )
+                    }
+                }
+                Text("The band stores a few buzz patterns; 2 is the one NOOP has always used. Tap one to feel it. If a style does nothing, your band doesn't have it, so pick another.",
+                    style = NoopType.caption, color = Palette.textTertiary)
+            }
+        }
+
+        // Fork: water + salt reminders on the band (com.noop.nutrition.HydrationNudge).
+        AlertSection(
+            icon = Icons.Filled.WaterDrop,
+            title = "Water reminders",
+            blurb = "One buzz when you fall behind your water pace (your target spread across your waking hours, set on the Nutrition screen). At most every 90 minutes, 6 a day, never in the last hour before bed, only while you're wearing the band. If nothing is logged soon after waking, it suggests a big glass first, which lifts blood pressure for about an hour.",
+        ) {
+            var hydro by remember { mutableStateOf(com.noop.nutrition.HydrationNudgeRunner.enabled(context)) }
+            var salt by remember { mutableStateOf(com.noop.nutrition.HydrationNudgeRunner.salt(context)) }
+            FormToggleRow(label = "Buzz when behind on water", help = "Also shows a phone notification.", checked = hydro) {
+                hydro = it; com.noop.nutrition.HydrationNudgeRunner.setEnabled(context, it)
+            }
+            FormToggleRow(label = "Add a salt reminder", help = "Only if your doctor advised extra salt for low blood pressure.", checked = salt, enabled = hydro) {
+                salt = it; com.noop.nutrition.HydrationNudgeRunner.setSalt(context, it)
+            }
+            Text("Extra salt helps some people with low blood pressure but is harmful with high blood pressure, heart or kidney problems. Check with your doctor first.",
+                style = NoopType.caption, color = Palette.textTertiary)
+        }
+
         // #1115 follow-up: buzz the strap when the phone's native Clock fires a timer or alarm
         // (CATEGORY_ALARM, any clock app). Android-only — iOS can't observe another app's notifications.
         AlertSection(
@@ -426,9 +499,9 @@ fun NotificationsSettingsScreen(vm: AppViewModel) {
             RowDivider()
             FormToggleRow(
                 label = uiString(R.string.l10n_notifications_settings_screen_all_other_apps_51a8af2c),
-                help = "Also buzz for apps that aren't in the lists above (e.g. BeReal). Android " +
-                    "doesn't let NOOP see every installed app, so this is how you cover the rest. " +
-                    "Can be chatty; quiet hours and \"only when worn\" still apply.",
+                help = "On by default: a gentle single buzz for every notification your phone gets, " +
+                    "including apps that aren't in the lists above. Turn off to buzz only for the apps " +
+                    "you pick. Quiet hours and \"only when worn\" still apply.",
                 checked = allOtherApps,
                 onChange = {
                     allOtherApps = it
@@ -485,7 +558,7 @@ fun NotificationsSettingsScreen(vm: AppViewModel) {
         ) {
             FormToggleRow(
                 label = uiString(R.string.l10n_notifications_settings_screen_morning_recap_45ec05c5),
-                help = "After last night is processed, a notification with your Charge and Rest. Posts " +
+                help = "After last night is processed, a notification with your Charge and Sleep score. Posts " +
                     "once a day, after your strap has synced the night.",
                 checked = morningReport,
                 onChange = {

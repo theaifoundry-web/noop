@@ -42,10 +42,18 @@ enum class KeyMetric(val raw: String, @StringRes val titleRes: Int) {
         fun fromRaw(raw: String?): KeyMetric? = entries.firstOrNull { it.raw == raw }
 
         /** The original, hard-coded grid order — the default when the layout isn't customised. */
+        // Fork: Charge / Effort / Sleep are left out of the default grid because the hero rings right above
+        // it already show them (the same three numbers twice, under two different names, read as a mismatch).
+        // They stay in the editor for anyone who wants them back.
         val defaultOrder: List<KeyMetric> = listOf(
-            CHARGE, EFFORT, REST, HRV, RESTING_HR,
-            BLOOD_OXYGEN, RESPIRATORY, STEPS, WEIGHT, CALORIES,
+            HRV, RESTING_HR, RESPIRATORY, STEPS, WEIGHT, CALORIES,
         )
+
+        /** Fork: the tiles that repeat the hero rings. Removed once from saved layouts by [ForkLayoutTidy]. */
+        val heroDuplicates: Set<KeyMetric> = setOf(CHARGE, EFFORT, REST)
+
+        /** Fork: tiles that are retired. Kept as enum cases so old saved layouts still parse, but never shown. */
+        val retired: Set<KeyMetric> = setOf(BLOOD_OXYGEN)
     }
 }
 
@@ -103,7 +111,7 @@ object KeyMetricPrefs {
         if (trimmed.isEmpty()) return KeyMetric.defaultOrder
         val seen = LinkedHashSet<KeyMetric>()
         trimmed.split(",").forEach { token ->
-            KeyMetric.fromRaw(token.trim())?.let { seen.add(it) }
+            KeyMetric.fromRaw(token.trim())?.takeIf { it !in KeyMetric.retired }?.let { seen.add(it) }
         }
         return if (seen.isEmpty()) KeyMetric.defaultOrder else seen.toList()
     }

@@ -34,7 +34,10 @@ class ChargeBaselinesTest {
         own: List<Pair<String, Double?>>,
         cfg: MetricCfg = hrvCfg,
         epoch: Double = 0.0,
-    ) = ChargeBaselines.history(imported, own, anchor, cfg, epoch)
+        // The precedence/window pins below were written for the upstream rule, which folds imported nights as
+        // stored. The fork's level matching has its own section at the end of this file.
+        levelMatch: Boolean = false,
+    ) = ChargeBaselines.history(imported, own, anchor, cfg, epoch, levelMatchImports = levelMatch)
 
     @Test fun theAnchorIsTheDayItClaims() {
         assertEquals("2026-09-30", anchor)
@@ -260,7 +263,10 @@ class ChargeBaselinesTest {
             }
             if (next() % 7 == 0) own.add(dayKey(anchorDay + 1) to 50.0)
             val epoch = if (next() % 5 == 0) (anchorDay - next() % 60).toDouble() * 86_400 else 0.0
-            val h = ChargeBaselines.history(imported, own, dayKey(anchorDay), Baselines.hrvCfg, epoch)
+            // The oracle pins the upstream rule shared with the Swift twin, so level matching (fork-only) is off.
+            val h = ChargeBaselines.history(
+                imported, own, dayKey(anchorDay), Baselines.hrvCfg, epoch, levelMatchImports = false,
+            )
             val present = h.values.filterNotNull()
             val sum = String.format(java.util.Locale.ROOT, "%.1f", present.sum())
             lines.add(
@@ -319,4 +325,110 @@ class ChargeBaselinesTest {
         c=38 anchor=2025-05-08 n=16 first=2025-04-18 last=2025-05-03 seeded=0 own=13 imp=0 nils=3 sum=757.0
         c=39 anchor=2025-10-01 n=14 first=2025-09-11 last=2025-09-24 seeded=1 own=12 imp=8 nils=1 sum=714.5
     """.trimIndent()
+
+    // A nap-only day must not feed the Charge baselines (mirrors Swift ChargeBaselinesTests).
+    @Test fun napOnlyDayIsAMissingNightForTheBaseline() {
+        org.junit.Assert.assertNull(ChargeBaselines.baselineNightValue(49.6, 72.0))
+        org.junit.Assert.assertEquals(80.7, ChargeBaselines.baselineNightValue(80.7, 490.0)!!, 1e-9)
+        org.junit.Assert.assertEquals(80.7, ChargeBaselines.baselineNightValue(80.7, 180.0)!!, 1e-9)
+        // No sleep total (HR-only fallback) keeps the value.
+        org.junit.Assert.assertEquals(61.0, ChargeBaselines.baselineNightValue(61.0, null)!!, 1e-9)
+        org.junit.Assert.assertNull(ChargeBaselines.baselineNightValue(null, 490.0))
+    }
+    // ---- fork: level matching (imported nights put on the own nights' level) -------------------------
+
+    /** The reported case, from the readings list: 14 imported HRV nights (Health Connect, labelled "Whoop")
+     *  read as stored at 34-92 ms, then NOOP's own nights at 120 and 114 ms. */
+    private val reportedImportHrv = listOf(57.0, 40.0, 34.0, 58.0, 60.0, 77.0, 42.0, 92.0, 86.0, 67.0, 72.0, 71.0, 62.0, 60.0)
+    private val reportedOwnHrv = listOf(120.0, 114.0)
+
+    private fun reportedImport(values: List<Double>): List<Pair<String, Double?>> =
+        values.mapIndexed { i, v -> dayKey(anchorEpochDay - 2 - (values.size - 1 - i)) to v }
+
+    private fun reportedOwn(values: List<Double>): List<Pair<String, Double?>> =
+        values.mapIndexed { i, v -> dayKey(anchorEpochDay - (values.size - 1 - i)) to v }
+
+    /** Folded as stored, the import pins the baseline near its own level, so NOOP's 114 reads as a huge
+     *  improvement. Level-matched, the baseline sits on the own nights' level. */
+    @Test fun levelMatchingPutsTheImportOnTheOwnNightsLevel() {
+        val imported = reportedImport(reportedImportHrv)
+        val own = reportedOwn(reportedOwnHrv)
+        val stored = history(imported, own)
+        val matched = history(imported, own, levelMatch = true)
+        assertTrue(matched.seededByImport)
+        // median(own) = 117, median(import) = 61 -> 117/61
+        assertEquals(117.0 / 61.0, matched.importScale!!, 1e-9)
+        val storedBase = Baselines.foldHistory(stored.values, stored.dayKeys, hrvCfg, 0.0).baseline
+        val matchedBase = Baselines.foldHistory(matched.values, matched.dayKeys, hrvCfg, 0.0).baseline
+        assertTrue("stored baseline stays near the import ($storedBase)", storedBase < 85.0)
+        assertTrue("matched baseline sits near the own nights ($matchedBase)", matchedBase in 100.0..130.0)
+    }
+
+    /** The headline the wearer saw: HRV 114 vs a 64 baseline and resting HR 45 vs 68 pinned Charge at 97.
+     *  With the same nights level-matched, neither signal reads as a huge change and Charge lands mid-scale. */
+    @Test fun levelMatchingStopsTheImportPinningCharge() {
+        val hrvImp = reportedImport(reportedImportHrv)
+        val hrvOwn = reportedOwn(reportedOwnHrv)
+        val rhrImp = reportedImport(listOf(66.0, 70.0, 69.0, 67.0, 68.0, 71.0, 66.0, 68.0, 69.0, 67.0, 70.0, 68.0, 66.0, 68.0))
+        val rhrOwn = reportedOwn(listOf(46.0, 45.0))
+        fun charge(levelMatch: Boolean): Double {
+            val h = history(hrvImp, hrvOwn, levelMatch = levelMatch)
+            val r = history(rhrImp, rhrOwn, cfg = rhrCfg, levelMatch = levelMatch)
+            return RecoveryScorer.recovery(
+                hrv = 114.0, rhr = 45.0, resp = null,
+                hrvBaseline = Baselines.foldHistory(h.values, h.dayKeys, hrvCfg, 0.0),
+                rhrBaseline = Baselines.foldHistory(r.values, r.dayKeys, rhrCfg, 0.0),
+                respBaseline = null, sleepPerf = 0.80,
+            )!!
+        }
+        assertTrue("as stored, Charge pins near the top (${charge(false)})", charge(false) >= 95.0)
+        assertTrue("level-matched, Charge sits mid-scale (${charge(true)})", charge(true) in 35.0..75.0)
+    }
+
+    /** With no own night to match against, there is no level to match, so the import folds as stored. */
+    @Test fun withNoOwnNightTheImportFoldsAsStored() {
+        val imported = reportedImport(reportedImportHrv)
+        val h = history(imported, emptyList(), levelMatch = true)
+        assertTrue(h.seededByImport)
+        assertEquals(null, h.importScale)
+        assertEquals(reportedImportHrv, h.values)
+    }
+
+    /** Once level-matched, the night the strap measured beats the rescaled import on a shared day. */
+    @Test fun levelMatchedOwnNightWinsASharedDay() {
+        val h = history(listOf(anchor to 62.0), listOf(anchor to 48.0), levelMatch = true)
+        assertEquals(listOf(48.0), h.values)
+    }
+
+    /** Level matching changes nothing once the own nights have taken over (the import has no part left). */
+    @Test fun levelMatchingIsInertAfterTheHandoff() {
+        val imported = run(7, 14, 40.0)
+        val own = run(14, 0, 60.0)
+        assertEquals(history(imported, own), history(imported, own, levelMatch = true))
+    }
+
+    /** Nights before the recalibration epoch are dropped by the fold, so they do not set the level either. */
+    @Test fun theLevelIsReadFromNightsOnOrAfterTheEpoch() {
+        val epoch = (anchorEpochDay - 1).toDouble() * 86_400
+        val imported = listOf(dayKey(anchorEpochDay - 3) to 50.0, dayKey(anchorEpochDay - 1) to 50.0)
+        val own = listOf(dayKey(anchorEpochDay - 2) to 400.0, anchor to 100.0)
+        val h = history(imported, own, epoch = epoch, levelMatch = true)
+        // only the import on day -1 and the own night on the anchor survive the epoch: 100 / 50
+        assertEquals(2.0, h.importScale!!, 1e-9)
+    }
+
+    /** The production default is level matching on, for the engine and the dashboard alike. */
+    @Test fun productionDefaultIsLevelMatched() {
+        val h = ChargeBaselines.history(reportedImport(reportedImportHrv), reportedOwn(reportedOwnHrv), anchor, hrvCfg, 0.0)
+        assertTrue(h.importScale != null)
+    }
+
+    @Test fun logLineCarriesTheLevelMatchFactor() {
+        val seeded = ChargeBaselines.History(emptyList(), emptyList(), true, 2, 14, importScale = 117.0 / 61.0)
+        val own = ChargeBaselines.History(emptyList(), emptyList(), false, 2, 0)
+        assertEquals(
+            "charge baseline anchor=2026-09-30 window=21d hrv=seed/2+14x1.92 rhr=own/2 resp=own/2 skin=own/2",
+            ChargeBaselines.logLine("2026-09-30", seeded, own, own, own),
+        )
+    }
 }

@@ -28,7 +28,6 @@ object FusionDayAdapter {
         MetricSpec("rhr", "Resting HR"),
         MetricSpec("hrv", "HRV"),
         MetricSpec("skin_temp", "Skin temperature"),
-        MetricSpec("spo2", "Blood O₂"),
         MetricSpec("steps", "Steps"),
         MetricSpec("active_kcal", "Active energy"),
         MetricSpec("sleep_total_min", "Asleep time"),

@@ -31,9 +31,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BugReport
@@ -170,9 +173,15 @@ internal enum class Destination(
     // Group: Health
     Health("health", R.string.nav_health, Icons.Filled.MonitorHeart),
     Hydration("hydration", R.string.nav_hydration, Icons.Filled.WaterDrop),
+    // Fork feature: food (photo coach), water and caffeine window in one screen.
+    Nutrition("nutrition", R.string.nav_nutrition, Icons.Filled.Restaurant),
+    // Fork: weekly reports, one per finished week.
+    WeeklyReports("weekly_reports", R.string.nav_weekly_reports, Icons.Filled.Assessment),
     VitalSigns("vital_signs", R.string.nav_vital_signs, Icons.Filled.HealthAndSafety),
     VitalSignsDetail("vital_detail/{key}", R.string.nav_vital_signs, Icons.Filled.HealthAndSafety),
     LabBook("lab_book", R.string.nav_lab_book, Icons.Filled.HealthAndSafety),
+    // Fork: the morning stand-up check's trend screen, reached only from its Today card (no More row).
+    StandUp("stand_up", R.string.nav_stand_up, Icons.Filled.AccessibilityNew),
     Rhythm("rhythm", R.string.nav_rhythm, Icons.Filled.MonitorHeart),
     AppleHealth("apple_health", R.string.nav_apple_health, Icons.Filled.HealthAndSafety),
 
@@ -241,11 +250,11 @@ internal val drawerGroups: List<DrawerGroup> = listOf(
         // promoted to a top-level tab — no longer listed under More." Leaving it would have put the
         // same destination in two places at once, which is the duplication the note above says this
         // list exists to avoid. (#2218)
-        Destination.InsightsHub, Destination.Intelligence,
+        Destination.Trends, Destination.WeeklyReports, Destination.InsightsHub, Destination.Intelligence,
         Destination.Insights, Destination.Explore, Destination.Compare,
     ), defaultExpanded = true),
     DrawerGroup("Body", R.string.more_group_body, listOf(
-        Destination.Live, Destination.Workouts, Destination.Health, Destination.VitalSigns,
+        Destination.Live, Destination.Health, Destination.VitalSigns,
         Destination.LabBook, Destination.Stress, Destination.Breathe, Destination.Intervals,
         Destination.Rhythm,
     ), defaultExpanded = true),
@@ -602,9 +611,7 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                 if (!BottomBarStyleStore.overlay) {
                     GlassBottomBar(
                         current = current,
-                        onTabSelected = { dest ->
-                            if (dest.route != currentRoute) nav.navigateTopLevel(dest.route)
-                        },
+                        onTabSelected = { dest -> nav.selectTab(dest.route) },
                         // Local height only, for the workout pill's clearance. NOT published to
                         // BottomBarStyleStore.barHeight: in this layout content must not add it again.
                         modifier = Modifier.onSizeChanged { barHeightPx = it.height },
@@ -662,10 +669,11 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                         onOpenSettings = { nav.navigateTopLevel(Destination.Settings.route) },
                         // The opt-in Hydration card (only shown when Hydration tracking is on) pushes its
                         // detail. A normal push so the back-stack returns to Today.
-                        onOpenHydration = { nav.navigate(Destination.Hydration.route) },
+                        onOpenHydration = { nav.navigate(Destination.Nutrition.route) },
                         // #706/#684: the dashboard cards draw a tappable chevron; wire each to its detail,
                         // matching iOS. Stress + the vitals are pushes; Sleep is a top-level tab switch.
                         onOpenStress = { nav.navigate(Destination.Stress.route) },
+                        onOpenStandUp = { nav.navigate(Destination.StandUp.route) },
                         onOpenHealth = { nav.navigate(Destination.Health.route) },
                         // Every metric/vital card opens its OWN focused detail trend (vital_detail/<key>),
                         // not the shared Health hub (2026-07-03). Mirrors the iOS liquidCard metricDetail.
@@ -716,7 +724,11 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                 composable(Destination.Breathe.route) { BreatheScreen(viewModel) }
                 composable(Destination.Coach.route) {
                     // A normal push, so Back returns to the conversation (#2243).
-                    CoachScreen(onOpenSettings = { nav.navigate(Destination.CoachSettings.route) })
+                    CoachScreen(
+                        onOpenSettings = { nav.navigate(Destination.CoachSettings.route) },
+                        onOpenNutrition = { nav.navigate(Destination.Nutrition.route) },
+                        appVm = viewModel,
+                    )
                 }
                 composable(Destination.CoachSettings.route) {
                     // The SAME CoachViewModel the conversation is using, not a fresh one.
@@ -757,6 +769,15 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                     )
                 }
                 composable(Destination.Hydration.route) { HydrationScreen(viewModel) }
+                composable(Destination.WeeklyReports.route) {
+                    WeeklyReportsScreen(viewModel, onOpenCoach = { nav.navigateTopLevel(Destination.Coach.route) })
+                }
+                composable(Destination.Nutrition.route) {
+                    NutritionScreen(viewModel, onOpenCoach = { camera ->
+                        if (camera) CoachCamera.pending = true
+                        nav.navigateTopLevel(Destination.Coach.route)
+                    })
+                }
                 composable(Destination.VitalSigns.route) {
                     VitalSignsScreen(
                         vm = viewModel,
@@ -772,6 +793,7 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                 // --- v5 pillar screens (Wave 3 wiring) ---
                 composable(Destination.InsightsHub.route) { InsightsHubScreen(viewModel) }
                 composable(Destination.LabBook.route) { LabBookScreen(viewModel) }
+                composable(Destination.StandUp.route) { StandUpScreen(viewModel) }
                 composable(Destination.Rhythm.route) {
                     RhythmRoute(viewModel)
                 }
@@ -986,9 +1008,7 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
         // it reserves no space, so composing or not composing it never reflows content.
         if (BottomBarStyleStore.overlay && barPresent) GlassBottomBar(
             current = current,
-            onTabSelected = { dest ->
-                if (dest.route != currentRoute) nav.navigateTopLevel(dest.route)
-            },
+            onTabSelected = { dest -> nav.selectTab(dest.route) },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .graphicsLayer {
@@ -1155,8 +1175,9 @@ internal data class BarTab(val dest: Destination, val icon: ImageVector, @String
  *  More is special-cased (it opens the sheet rather than a route), so it is appended at the call site. */
 internal val barLeadingTabs = listOf(
     BarTab(Destination.Today, Icons.Outlined.GridView, R.string.nav_today),
-    // chart.line.uptrend.xyaxis on iOS — the rising-trend glyph, not a flat bar chart.
-    BarTab(Destination.Trends, Icons.AutoMirrored.Filled.TrendingUp, R.string.nav_trends),
+    // Fork: Nutrition and Workouts take Trends' slot; Trends moved into More (Insights).
+    BarTab(Destination.Nutrition, Icons.Filled.Restaurant, R.string.nav_nutrition),
+    BarTab(Destination.Workouts, Icons.Filled.FitnessCenter, R.string.nav_workouts),
 )
 /**
  * The trailing tabs, as shipped. [barTrailingTabsFor] is what the bar actually draws: Coach is
@@ -1324,6 +1345,7 @@ private val quickActions: List<QuickAction> = listOf(
     QuickAction(R.string.action_start_workout, Icons.Filled.FitnessCenter, Destination.Workouts.route),
     QuickAction(R.string.action_log_journal, Icons.Filled.Edit, Destination.Insights.route),
     QuickAction(R.string.action_breathe, Icons.Filled.Air, Destination.Breathe.route),
+    QuickAction(R.string.action_log_food, Icons.Filled.Restaurant, Destination.Nutrition.route),
 )
 
 // MARK: - Navigation motion (README §Motion)
@@ -1375,6 +1397,37 @@ internal fun BrandMark(size: Dp = 22.dp) {
         // Solid WHITE "on-device core" dot at the centre (green ring + white core — iOS parity, no gold).
         drawCircle(color = Color.White, radius = stroke * 0.62f, center = center)
     }
+}
+
+/**
+ * Fork: what a bottom-bar tap does. It ALWAYS lands on that tab's root screen.
+ *
+ * Plain [navigateTopLevel] could not do that from a detail screen. Opening Stress from Today puts Stress on
+ * Today's stack; tapping Today then popped to the start destination with saveState and immediately
+ * restored that same saved stack, so the wearer stayed on Stress until they pressed Back. Re-tapping the
+ * tab you are in now pops to its root, and switching to a tab restores its saved state (scroll position)
+ * but drops any detail screen the restore brought back.
+ */
+internal fun NavHostController.selectTab(route: String) {
+    val start = graph.findStartDestination().route
+    fun inStack(r: String?): Boolean = r != null && runCatching { getBackStackEntry(r) }.isSuccess
+    if (currentDestination?.route == route) return
+    if (route != start && inStack(route)) {
+        // Inside this tab's own stack (a detail opened from it): back to its root.
+        popBackStack(route, inclusive = false)
+        return
+    }
+    if (route == start) {
+        // Only one non-start tab root is ever on the stack (navigateTopLevel pops to the start first).
+        val tabRoutes = (barLeadingTabs + barTrailingTabs).map { it.dest.route } + Destination.More.route
+        val onAnotherTab = tabRoutes.any { it != start && inStack(it) }
+        if (!onAnotherTab && inStack(route)) {
+            popBackStack(route, inclusive = false)
+            return
+        }
+    }
+    navigateTopLevel(route)
+    if (currentDestination?.route != route && inStack(route)) popBackStack(route, inclusive = false)
 }
 
 /** Navigate to a top-level destination with single-top + state save/restore. */

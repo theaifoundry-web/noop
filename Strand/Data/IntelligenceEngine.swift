@@ -590,31 +590,56 @@ final class IntelligenceEngine: ObservableObject {
                 restingHR: medianOf(rhrs),
                 paIndex: FitnessAgeEngine.physicalActivityIndexFromStrain(
                     activeDaysPerWeek: strains.count, meanActiveStrain: meanStrain),
-                waistCm: waist) else { return [] }
+                waistCm: waist,
+                // The daily resting HR is the SLEEPING rate; the Nes reference is awake + seated.
+                restingHRIsSleeping: true) else { return [] }
         var rows = [MetricPoint(day: satKey, key: "fitness_age", value: res.fitnessAge)]
-        // #1391: offer a VO₂max even without a waist. res.vo2max is the Nes 2011 waist-based estimate (nil
-        // when no waist is set). Fall back to the Uth 2004 HR-ratio estimate (15.3·HRmax/RHR — waist-free,
-        // the SAME formula the calorie path already uses), so any user past the age+RHR fitness-age gate gets
-        // a (rougher) VO₂max instead of a blank. HRmax via the shared Tanaka estimator (no HR history here →
-        // age-predicted); RHR = the same median the Nes value used. Both persist under "vo2max_est"; the card
-        // labels it "Estimated". Mirrors the Android twin.
-        let vo2 = res.vo2max
-            ?? Calories.vo2maxFor(hrmax: StrainScorer.estimateHRmax([], age: Double(age)).0, restingHR: medianOf(rhrs))
+        // #1391: a VO₂max with or without a waist, from the ONE resolver `weeklyVo2max` that Body Age reads
+        // too: Nes 2011 with a waist, else Jackson 1990 (BMI + activity), else Uth. Mirrors the Android twin.
+        let vo2 = weeklyVo2max(gateDays: gateDays, age: age, sex: sex, waistCm: waistCm,
+                               heightCm: heightCm, weightKg: weightKg)
         if let v = vo2 { rows.append(MetricPoint(day: satKey, key: "vo2max_est", value: v)) }
         return rows
+    }
+
+    /// The weekly VO₂max estimate for `gateDays`, or nil with no resting-HR night or no age. Estimator per
+    /// `Vo2MaxEstimator.forProfile`; every branch reads the seated-equivalent resting HR. Shared by the
+    /// stored `vo2max_est`, the Body Age headline and its breakdown. Mirrors Android `weeklyVo2max`.
+    static func weeklyVo2max(gateDays: [DailyMetric], age: Int, sex: String, waistCm: Double,
+                             heightCm: Double, weightKg: Double) -> Double? {
+        let rhrs = gateDays.compactMap { $0.restingHr }.map(Double.init)
+        guard !rhrs.isEmpty, age > 0 else { return nil }
+        let rhr = FitnessAgeEngine.seatedEquivalentRhr(medianOf(rhrs))
+        let strains = gateDays.compactMap { $0.strain }.filter { $0 >= 30 }
+        let meanStrain = strains.isEmpty ? 0 : strains.reduce(0, +) / Double(strains.count)
+        let pai = FitnessAgeEngine.physicalActivityIndexFromStrain(
+            activeDaysPerWeek: strains.count, meanActiveStrain: meanStrain)
+        let v: Double?
+        switch Vo2MaxEstimator.forProfile(waistCm: waistCm, weightKg: weightKg, heightCm: heightCm) {
+        case .nes:
+            v = FitnessAgeEngine.estimateVO2max(age: Double(age), sex: sex, waistCm: waistCm,
+                                                restingHR: rhr, paIndex: pai)
+        case .jackson:
+            v = FitnessAgeEngine.estimateVO2maxJackson(
+                age: Double(age), sex: sex, bmi: FitnessAgeEngine.bmi(weightKg: weightKg, heightCm: heightCm),
+                paRating: FitnessAgeEngine.paRatingFromPaIndex(pai))
+        case .uth:
+            v = Calories.vo2maxFor(hrmax: StrainScorer.estimateHRmax([], age: Double(age)).0, restingHR: rhr)
+        }
+        return v.map { max(10, $0) }
     }
 
     /// Method metadata for a newly computed VO₂max point. Empty when `points` contains no VO₂max value.
     /// Method selection is captured at compute time; UI readers must never reconstruct it from today's
     /// profile because changing/removing a waist is a legitimate transition between estimators.
     static func vo2MaxProvenance(
-        points: [MetricPoint], waistCm: Double
+        points: [MetricPoint], waistCm: Double, weightKg: Double = 0, heightCm: Double = 0
     ) -> [ScoreInputProvenanceRow] {
         guard let point = points.first(where: { $0.key == "vo2max_est" }) else { return [] }
         return [ScoreInputProvenanceRow(
             day: point.day,
             key: point.key,
-            sourceId: Vo2MaxEstimator.forWaistCm(waistCm).rawValue
+            sourceId: Vo2MaxEstimator.forProfile(waistCm: waistCm, weightKg: weightKg, heightCm: heightCm).rawValue
         )]
     }
 
@@ -640,7 +665,7 @@ final class IntelligenceEngine: ObservableObject {
         if !rows.isEmpty {
             try? await store.persistMetricSeriesWithProvenance(
                 points: rows,
-                provenance: Self.vo2MaxProvenance(points: rows, waistCm: profile.waistCm),
+                provenance: Self.vo2MaxProvenance(points: rows, waistCm: profile.waistCm, weightKg: profile.weightKg, heightCm: profile.heightCm),
                 deviceId: computedId
             )
         }
@@ -1939,10 +1964,12 @@ final class IntelligenceEngine: ObservableObject {
             let res = scan.result
             readOwnerByDay[res.daily.day] = (scan.readOwner, scan.hrRows)
             resolvedScoreOwnerByDay[res.daily.day] = scan.readOwner
-            nightlyHrvByDay[res.daily.day] = res.daily.avgHrv
-            nightlyRhrByDay[res.daily.day] = res.daily.restingHr.map(Double.init)
-            nightlyRespByDay[res.daily.day] = res.daily.respRateBpm
-            nightlySkinByDay[res.daily.day] = res.nightlySkinTempC
+            // A nap-only day is a missing night for the baselines (ChargeBaselines.minBaselineSleepMin).
+            let tsm = res.daily.totalSleepMin
+            nightlyHrvByDay[res.daily.day] = ChargeBaselines.baselineNightValue(res.daily.avgHrv, totalSleepMin: tsm)
+            nightlyRhrByDay[res.daily.day] = ChargeBaselines.baselineNightValue(res.daily.restingHr.map(Double.init), totalSleepMin: tsm)
+            nightlyRespByDay[res.daily.day] = ChargeBaselines.baselineNightValue(res.daily.respRateBpm, totalSleepMin: tsm)
+            nightlySkinByDay[res.daily.day] = ChargeBaselines.baselineNightValue(res.nightlySkinTempC, totalSleepMin: tsm)
             // #103: carry the SpO₂ candidate @82 nightly mean into pass 2 for metricSeries persistence.
             // nil when the toggle is OFF or the night had no in-band @82 readings.
             if let cand = scan.spo2Candidate {
@@ -2630,7 +2657,7 @@ final class IntelligenceEngine: ObservableObject {
         if !faPts.isEmpty {
             try? await store.persistMetricSeriesWithProvenance(
                 points: faPts,
-                provenance: Self.vo2MaxProvenance(points: faPts, waistCm: profile.waistCm),
+                provenance: Self.vo2MaxProvenance(points: faPts, waistCm: profile.waistCm, weightKg: profile.weightKg, heightCm: profile.heightCm),
                 deviceId: computedId
             )
         }
@@ -2650,7 +2677,12 @@ final class IntelligenceEngine: ObservableObject {
             sleepConsistency: VitalityEngine.sleepConsistency(nightlyHours: vNights),
             rmssd: vHRVs.isEmpty ? nil : IntelligenceEngine.medianOf(vHRVs),
             rmssdNorm: VitalityEngine.rmssdNorm(forAge: Double(profile.age)),
-            steps: vSteps.isEmpty ? nil : vSteps.reduce(0, +) / Double(vSteps.count))
+            steps: vSteps.isEmpty ? nil : vSteps.reduce(0, +) / Double(vSteps.count),
+            bmi: VitalityEngine.bmiOrNil(weightKg: profile.weightKg, heightCm: profile.heightCm),
+            restingHRIsSleeping: true,
+            vo2max: Self.weeklyVo2max(gateDays: Array(fa7), age: profile.age, sex: profile.sex, waistCm: profile.waistCm,
+                                      heightCm: profile.heightCm, weightKg: profile.weightKg),
+            expectedVO2max: FitnessAgeEngine.expectedVO2max(age: Double(profile.age), sex: profile.sex))
         if let vRes = VitalityEngine.compute(vInputs) {
             let satKey = IntelligenceEngine.saturdayKey(onOrBefore: newestDay)
             _ = try? await store.upsertMetricSeries([

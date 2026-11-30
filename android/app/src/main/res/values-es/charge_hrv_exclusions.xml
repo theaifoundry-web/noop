@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fork: the per-night "leave this HRV out of Charge" toggle on the HRV readings list. -->
+<resources>
+    <string name="hrv_exclude_hint">Toca una noche para dejar su VFC fuera de Charge. Vuelve a tocarla para contarla.</string>
+    <string name="hrv_left_out_of_charge">Fuera de Charge</string>
+</resources>

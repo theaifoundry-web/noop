@@ -1,5 +1,7 @@
 package com.noop.ui
 
+import com.noop.analytics.ChargeHrvExclusions
+import androidx.compose.ui.text.style.TextDecoration
 import com.noop.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.Canvas
@@ -2333,7 +2335,23 @@ private fun VitalDetailScreenBody(vm: AppViewModel, key: String) {
         val readingRows = remember(filteredReadings, detail, strapId) {
             vitalReadingRows(filteredReadings, detail.unit, strapId, detail.format)
         }
-        VitalReadingsTable(rows = readingRows)
+        // Fork: on HRV, each night can be left out of Charge (ChargeHrvExclusions). Flipping one saves it,
+        // then clears the analysis watermark and syncs so Charge and its baseline are re-scored, the same
+        // re-score path the HRV-window setting uses.
+        if (key == "hrv") {
+            var excluded by remember { mutableStateOf(ChargeHrvExclusions.days) }
+            VitalReadingsTable(
+                rows = readingRows,
+                excludedDays = excluded,
+                onToggleExcluded = { day ->
+                    excluded = ChargeHrvExclusionStore.setExcluded(context, day, day !in excluded)
+                    NoopPrefs.setAnalyzeWatermark(context, "")
+                    vm.syncNow()
+                },
+            )
+        } else {
+            VitalReadingsTable(rows = readingRows)
+        }
     }
 }
 
@@ -2341,11 +2359,24 @@ private fun VitalDetailScreenBody(vm: AppViewModel, key: String) {
  *  its day, formatted value, and source (tinted by [provenanceLabelTint], so the same source reads the
  *  same colour as the Today rings). Empty [rows] render nothing. */
 @Composable
-private fun VitalReadingsTable(rows: List<VitalReadingRow>) {
+private fun VitalReadingsTable(
+    rows: List<VitalReadingRow>,
+    // Fork: non-null only on HRV. A tap on a row flips that night in or out of Charge; a left-out night
+    // keeps its reading, struck through and labelled, so nothing is hidden.
+    excludedDays: Set<String>? = null,
+    onToggleExcluded: (String) -> Unit = {},
+) {
     if (rows.isEmpty()) return
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Overline(uiString(R.string.steps_readings))
+            if (excludedDays != null) {
+                Text(
+                    uiString(R.string.hrv_exclude_hint),
+                    style = NoopType.footnote,
+                    color = Palette.textTertiary,
+                )
+            }
             // Slim column header naming the three columns — SAME weights as the data rows below so each
             // label sits over its column. Swift twin (MetricExplorerView.readingsTable) mirrors this.
             Row(
@@ -2372,20 +2403,33 @@ private fun VitalReadingsTable(rows: List<VitalReadingRow>) {
                 )
             }
             rows.forEachIndexed { index, row ->
+                val toggleable = excludedDays != null && row.day.isNotEmpty()
+                val leftOut = toggleable && row.day in excludedDays.orEmpty()
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (toggleable) Modifier.clickable { onToggleExcluded(row.day) } else Modifier),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        row.time,
-                        style = NoopType.subhead,
-                        color = Palette.textSecondary,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            row.time,
+                            style = NoopType.subhead,
+                            color = Palette.textSecondary,
+                        )
+                        if (leftOut) {
+                            Text(
+                                uiString(R.string.hrv_left_out_of_charge),
+                                style = NoopType.footnote,
+                                color = Palette.textTertiary,
+                            )
+                        }
+                    }
                     Text(
                         row.value,
                         style = NoopType.bodyNumber,
-                        color = Palette.textPrimary,
+                        color = if (leftOut) Palette.textTertiary else Palette.textPrimary,
+                        textDecoration = if (leftOut) TextDecoration.LineThrough else null,
                     )
                     val sourceLabel = when (val source = row.source) {
                         is DisplayText.Resource -> uiString(source.id, *source.args.toTypedArray())
@@ -2435,7 +2479,7 @@ private fun buildVitalDetail(
         title = uiString(R.string.l10n_health_screen_recovery_ea924f72),
         unit = "%",
         color = Palette.chargeColor,
-        readings = days.mapNotNull { row -> row.recovery?.let { VitalReading(row.day, it, row.deviceId) } },
+        readings = days.mapNotNull { row -> row.recovery?.let { VitalReading(row.day, it, vitalReadingSource(row)) } },
         format = { it.roundToInt().toString() },
     )
     // The Today Key-Metrics Effort tile's drill-in: the day-strain trend, rendered per the user's Effort
@@ -2445,7 +2489,7 @@ private fun buildVitalDetail(
         title = uiString(R.string.l10n_health_screen_effort_8c974bc6),
         unit = if (effortScale == EffortScale.HUNDRED) "%" else "",
         color = Palette.effortColor,
-        readings = days.mapNotNull { row -> row.strain?.let { VitalReading(row.day, it, row.deviceId) } },
+        readings = days.mapNotNull { row -> row.strain?.let { VitalReading(row.day, it, vitalReadingSource(row)) } },
         format = { UnitFormatter.effortDisplay(it, effortScale) },
     )
     "resp" -> VitalDetailModel(
@@ -2453,7 +2497,7 @@ private fun buildVitalDetail(
         title = uiString(R.string.l10n_health_screen_respiratory_rate_3fbb532f),
         unit = "rpm",
         color = Palette.metricCyan,
-        readings = days.mapNotNull { row -> row.respRateBpm?.let { VitalReading(row.day, it, row.deviceId) } },
+        readings = days.mapNotNull { row -> row.respRateBpm?.let { VitalReading(row.day, it, vitalReadingSource(row)) } },
         format = { String.format(Locale.US, "%.1f", it) },
     )
     "spo2" -> {
@@ -2462,7 +2506,7 @@ private fun buildVitalDetail(
         // Oura-only or WHOOP-4.0-only install with the toggle ON saw a real number on the tile but an
         // empty/stale screen here, since this branch never got #1568's candidate wiring). Calibrated
         // days always win; this only ADDS days the calibrated column is missing, never overwrites one.
-        val calibrated = days.mapNotNull { row -> row.spo2Pct?.let { row.day to VitalReading(row.day, it, row.deviceId) } }.toMap()
+        val calibrated = days.mapNotNull { row -> row.spo2Pct?.let { row.day to VitalReading(row.day, it, vitalReadingSource(row)) } }.toMap()
         val candidateOnly = spo2CandidateByDay
             .filterKeys { it !in calibrated }
             .map { (day, value) -> day to VitalReading(day, value, SPO2_CANDIDATE_ATTRIBUTION_SOURCE) }
@@ -2480,7 +2524,7 @@ private fun buildVitalDetail(
         title = uiString(R.string.l10n_health_screen_resting_heart_rate_9700f4d8),
         unit = "bpm",
         color = Palette.metricRose,
-        readings = days.mapNotNull { row -> row.restingHr?.toDouble()?.let { VitalReading(row.day, it, row.deviceId) } },
+        readings = days.mapNotNull { row -> row.restingHr?.toDouble()?.let { VitalReading(row.day, it, vitalReadingSource(row)) } },
         format = { it.roundToInt().toString() },
     )
     "hrv" -> VitalDetailModel(
@@ -2488,7 +2532,7 @@ private fun buildVitalDetail(
         title = uiString(R.string.l10n_health_screen_heart_rate_variability_20f0069e),
         unit = "ms",
         color = Palette.metricPurple,
-        readings = days.mapNotNull { row -> row.avgHrv?.let { VitalReading(row.day, it, row.deviceId) } },
+        readings = days.mapNotNull { row -> row.avgHrv?.let { VitalReading(row.day, it, vitalReadingSource(row)) } },
         format = { it.roundToInt().toString() },
     )
     "skin" -> {
@@ -2522,7 +2566,7 @@ private fun buildVitalDetail(
             // Mixing is only unsound ACROSS scales; these are the same scale.
             days.mapNotNull { row ->
                 (row.skinTempC ?: row.skinTempDevC?.takeIf { VitalBands.isAbsoluteSkinTemp(it) })
-                    ?.let { VitalReading(row.day, it, row.deviceId) }
+                    ?.let { VitalReading(row.day, it, vitalReadingSource(row)) }
             }
         } else {
             // Genuine deviations only — an imported absolute sitting in this column belongs to the other
@@ -2530,7 +2574,7 @@ private fun buildVitalDetail(
             days.mapNotNull { row ->
                 row.skinTempDevC
                     ?.takeIf { !VitalBands.isAbsoluteSkinTemp(it) }
-                    ?.let { value -> VitalReading(row.day, value, row.deviceId) }
+                    ?.let { value -> VitalReading(row.day, value, vitalReadingSource(row)) }
             }
         }
         val title = if (kind == SkinTempDisplay.Kind.ABSOLUTE) {

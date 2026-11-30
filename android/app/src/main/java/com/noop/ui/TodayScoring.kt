@@ -4,6 +4,7 @@ import com.noop.R
 import com.noop.analytics.BaselineState
 import com.noop.analytics.Baselines
 import com.noop.analytics.ChargeBaselines
+import com.noop.analytics.ChargeResp
 import com.noop.analytics.ChargeDriver
 import com.noop.analytics.RecoveryDrivers
 import com.noop.analytics.RestScorer
@@ -62,6 +63,9 @@ internal fun recoveryCalibrationNights(
 internal fun recoveryChargeDrivers(
     baselines: ChargeBaselines.Resolved?,
     displayDay: DailyMetric?,
+    // Fork: the visible daily rows, so the Respiratory row can use the reading ChargeResp carries from the
+    // night or two before when this night has none, exactly as the engine scored it. Empty = own only.
+    days: List<DailyMetric> = emptyList(),
 ): List<ChargeDriver> {
     val resolved = baselines ?: return emptyList()
     val day = displayDay ?: return emptyList()
@@ -83,7 +87,7 @@ internal fun recoveryChargeDrivers(
     return RecoveryDrivers.chargeDrivers(
         hrv = hrv,
         rhr = rhr,
-        resp = day.respRateBpm,
+        resp = chargeRespReading(day, days)?.bpm,
         hrvBaseline = hrvBase,
         rhrBaseline = rhrBase,
         respBaseline = respBase,
@@ -91,6 +95,15 @@ internal fun recoveryChargeDrivers(
         skinTempDev = day.skinTempDevC,
     )
 }
+
+/**
+ * The breathing rate Charge used for [day]: the night's own, or the freshest one [ChargeResp] carries from
+ * the nights just before it in [days]. The ONE UI-side call into [ChargeResp.resolve], shared by the
+ * "What shaped it" rows and the Contributors row so the two cannot show different readings. [day] goes
+ * first so its own value wins its day over any other row for the same day.
+ */
+internal fun chargeRespReading(day: DailyMetric, days: List<DailyMetric>): ChargeResp.Reading? =
+    ChargeResp.resolveFromRows(day.day, listOf(day) + days)
 
 /**
  * The Charge (recovery) [ScoreConfidence] tier for [displayDay] against the HRV baseline in [baselines],

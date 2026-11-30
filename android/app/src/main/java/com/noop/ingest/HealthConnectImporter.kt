@@ -83,6 +83,21 @@ object HealthConnectImporter {
     // (The recovery/sleep backfill still lands under "my-whoop"; only the external-health aggregates
     // + workouts carry this source.) Internal so the profile weight sync reads the same bucket.
     internal const val HC_DEVICE = "health-connect"
+
+    /**
+     * Fork: whether a stored daily row is one this importer's backfill wrote. The backfill files its
+     * resting HR / HRV / respiration / sleep totals under the strap id ([WHOOP]) so the dashboard can show
+     * them, which made every screen label them "Whoop" even when a different watch measured them. The row
+     * carries no source of its own, so this reads the SAME shape the #112 heal uses to find these rows
+     * ([com.noop.data.WhoopDao.purgeHcShadowedDailyMetrics]): only totals and vitals, never efficiency, stage
+     * minutes, disturbances, recovery, strain, steps or an energy estimate. A WHOOP CSV or wearable-export day
+     * always carries some of those, so it never matches. Pure.
+     */
+    internal fun isBackfillRow(row: com.noop.data.DailyMetric): Boolean =
+        row.deviceId == WHOOP &&
+            row.efficiency == null && row.deepMin == null && row.remMin == null && row.lightMin == null &&
+            row.disturbances == null && row.recovery == null && row.strain == null &&
+            row.steps == null && row.activeKcalEst == null
     private const val HC_WORKOUT_SOURCE = "health-connect"
 
     /** Read window: a wide ~10-year span ending now. Health Connect itself caps retention. */

@@ -998,7 +998,10 @@ object IntelligenceEngine {
                     if (universalSink != null) readOwnerByDay[day] = OwnerRead(cached.owner, cached.hrRows)
                     cached.hrvOverCount?.let { hrvOverCountByDay[day] = it }
                     val cachedTsm = cached.res.daily.totalSleepMin
-                    nightlyHrvByDay[day] = ChargeBaselines.baselineNightValue(cached.res.daily.avgHrv, cachedTsm)
+                    // Fork: a night the wearer left out of Charge is a missing night for the fold.
+                    nightlyHrvByDay[day] = ChargeBaselines.baselineNightValue(
+                        ChargeHrvExclusions.hrvForCharge(day, cached.res.daily.avgHrv), cachedTsm,
+                    )
                     nightlyRhrByDay[day] = ChargeBaselines.baselineNightValue(cached.res.daily.restingHr?.toDouble(), cachedTsm)
                     nightlySkinByDay[day] = ChargeBaselines.baselineNightValue(cached.res.nightlySkinTempC, cachedTsm)
                     nightlyRespByDay[day] = ChargeBaselines.baselineNightValue(cached.res.daily.respRateBpm, cachedTsm)
@@ -1421,7 +1424,8 @@ object IntelligenceEngine {
             // streams (hr/rr/...) go out of scope here and are freed before the next night.
             // A nap-only day is a missing night for the baselines ([ChargeBaselines.minBaselineSleepMin]).
             val tsm = res.daily.totalSleepMin
-            nightlyHrvByDay[day] = ChargeBaselines.baselineNightValue(res.daily.avgHrv, tsm)
+            // Fork: a night the wearer left out of Charge is a missing night for the fold.
+            nightlyHrvByDay[day] = ChargeBaselines.baselineNightValue(ChargeHrvExclusions.hrvForCharge(day, res.daily.avgHrv), tsm)
             nightlyRhrByDay[day] = ChargeBaselines.baselineNightValue(res.daily.restingHr?.toDouble(), tsm)
             nightlySkinByDay[day] = ChargeBaselines.baselineNightValue(res.nightlySkinTempC, tsm)
             nightlyRespByDay[day] = ChargeBaselines.baselineNightValue(res.daily.respRateBpm, tsm)
@@ -1563,7 +1567,7 @@ object IntelligenceEngine {
         // HRV honours noop.hrvBaselineEpoch; rhr/resp/skin honour noop.recoveryBaselineEpoch, so the manual
         // Recalibrate restarts the whole Charge build-up together. A 0.0 epoch drops nothing.
         val hrvHistory = ChargeBaselines.history(
-            importedNights { it.avgHrv }, ownNights(nightlyHrvByDay), newestDay, hrvCfg, baselineEpoch,
+            importedNights { ChargeHrvExclusions.hrvForCharge(it.day, it.avgHrv) }, ownNights(nightlyHrvByDay), newestDay, hrvCfg, baselineEpoch,
         )
         val rhrHistory = ChargeBaselines.history(
             importedNights { it.restingHr?.toDouble() }, ownNights(nightlyRhrByDay), newestDay, rhrCfg, recoveryEpoch,
@@ -1682,6 +1686,12 @@ object IntelligenceEngine {
             profile, maxHROverride, effortMethod,
         )
 
+        // Fork: breaths/min by night (imported, then own estimates over them) so a night the estimator
+        // declined can carry a reading from the night or two before into Charge (see ChargeResp).
+        val respByDayForCharge = HashMap<String, Double?>()
+        for (row in hist) if (row.respRateBpm != null) respByDayForCharge[row.day] = row.respRateBpm
+        for ((day, v) in nightlyRespByDay) if (v != null) respByDayForCharge[day] = v
+
         for (res in scoredNights) {
             // #299: scope the edits to THIS day before folding. A userEdited row / hand-logged nap belongs
             // to exactly ONE day — the day its night ENDS on, matching the daily's end-day bucket
@@ -1697,7 +1707,10 @@ object IntelligenceEngine {
                 res, dayEditedRows, tzOffsetSeconds, habitualMidsleepSec,
                 physiologicalSteps, computedId, restRows,
             )
-            val daily = recomputeRecoveryDaily(editedDaily, res.nightlySkinTempC, baselines2)
+            val respForCharge = ChargeResp.resolve(
+                editedDaily.day, HashMap(respByDayForCharge).apply { put(editedDaily.day, editedDaily.respRateBpm) },
+            )?.bpm
+            val daily = recomputeRecoveryDaily(editedDaily, res.nightlySkinTempC, baselines2, respForCharge)
             val recovery = daily.recovery
             val skinTempDevC = daily.skinTempDevC
             // Charge term-breakdown trace (Test Centre Group G): only when the Recovery test mode is on
@@ -1706,7 +1719,7 @@ object IntelligenceEngine {
             // `recovery` written above is unchanged. Zero cost when off (the sink stays null, this branch
             // is skipped, recoveryTraceLines is never built). Mirrors the Swift recoveryTraceActive wiring.
             if (recoveryTraceSink != null) {
-                for (line in recoveryTraceLines(daily, baselines2)) recoveryTraceSink(line)
+                for (line in recoveryTraceLines(daily, baselines2, respForCharge)) recoveryTraceSink(line)
             }
             // Fork: store this night's extra Rest inputs so every screen recomputes the same score.
             val restIn = RestInputs.Inputs(
@@ -2396,8 +2409,15 @@ object IntelligenceEngine {
      * sleep / strain / workout / RSA pipeline. Mirrors the recovery gate in
      * AnalyticsEngine.analyzeDay exactly (null on missing HRV/RHR or an unusable HRV baseline).
      */
-    private fun recomputeRecovery(daily: DailyMetric, baselines: ProfileBaselines): Double? {
-        val hrvVal = daily.avgHrv ?: return null
+    private fun recomputeRecovery(
+        daily: DailyMetric,
+        baselines: ProfileBaselines,
+        // Fork: the breathing rate ChargeResp resolved (the night's own, or a carried one); defaults to
+        // the night's own so a caller without the history scores exactly as before.
+        respForCharge: Double? = daily.respRateBpm,
+    ): Double? {
+        // Fork: a night the wearer left out of Charge has no HRV to score, so no Charge (see ChargeHrvExclusions).
+        val hrvVal = ChargeHrvExclusions.hrvForCharge(daily.day, daily.avgHrv) ?: return null
         val rhrVal = daily.restingHr ?: return null
         val hrvBase = baselines.hrv ?: return null
         // Charge enrichment: feed the Rest COMPOSITE (÷100) as the sleep-quality term instead of raw
@@ -2407,7 +2427,7 @@ object IntelligenceEngine {
         return RecoveryScorer.recovery(
             hrv = hrvVal,
             rhr = rhrVal.toDouble(),
-            resp = daily.respRateBpm, // term drops + renormalizes when null / no usable baseline
+            resp = respForCharge, // term drops + renormalizes when null / no usable baseline
             hrvBaseline = hrvBase,
             rhrBaseline = baselines.restingHR,
             respBaseline = baselines.resp,
@@ -2422,12 +2442,13 @@ object IntelligenceEngine {
      */
     internal fun recomputeRecoveryDaily(
         daily: DailyMetric, nightlySkinTempC: Double?, baselines: ProfileBaselines,
+        respForCharge: Double? = daily.respRateBpm,
     ): DailyMetric {
         val input = daily.copy(
             skinTempDevC = recomputeSkinTempDev(nightlySkinTempC, baselines.skinTemp),
             skinTempC = nightlySkinTempC,
         )
-        return input.copy(recovery = recomputeRecovery(input, baselines))
+        return input.copy(recovery = recomputeRecovery(input, baselines, respForCharge))
     }
 
     /** One day's source-only (daily-aggregate) recovery output, keyed by day. Mirrors Swift WatchScoredDay. */
@@ -2500,8 +2521,12 @@ object IntelligenceEngine {
      * when the Recovery test mode is on, so it costs nothing when the mode is off. Mirrors the Swift
      * recoveryTraceLines.
      */
-    private fun recoveryTraceLines(daily: DailyMetric, baselines: ProfileBaselines): List<String> {
-        val hrvVal = daily.avgHrv
+    private fun recoveryTraceLines(
+        daily: DailyMetric,
+        baselines: ProfileBaselines,
+        respForCharge: Double? = daily.respRateBpm,
+    ): List<String> {
+        val hrvVal = ChargeHrvExclusions.hrvForCharge(daily.day, daily.avgHrv)
         val rhrVal = daily.restingHr
         val hrvBase = baselines.hrv
         if (hrvVal == null || rhrVal == null || hrvBase == null) {
@@ -2513,7 +2538,7 @@ object IntelligenceEngine {
         val (_, trace) = RecoveryScorerTrace.recoveryTrace(
             hrv = hrvVal,
             rhr = rhrVal.toDouble(),
-            resp = daily.respRateBpm,
+            resp = respForCharge,
             hrvBaseline = hrvBase,
             rhrBaseline = baselines.restingHR,
             respBaseline = baselines.resp,

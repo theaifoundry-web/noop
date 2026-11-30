@@ -12,6 +12,16 @@ import java.time.format.DateTimeFormatter
 import java.time.format.ResolverStyle
 import java.util.Locale
 
+/**
+ * Fork: the source a daily row's vital reading is attributed to. A Health Connect backfill row is filed under
+ * the strap id, so it would otherwise read "Whoop" in the readings table even when a Pixel Watch or another
+ * device measured it; it is attributed to Health Connect instead (see [HealthConnectImporter.isBackfillRow]).
+ * Every other row keeps its own device id.
+ */
+internal fun vitalReadingSource(row: com.noop.data.DailyMetric): String =
+    if (com.noop.ingest.HealthConnectImporter.isBackfillRow(row)) com.noop.ingest.HealthConnectImporter.HC_DEVICE
+    else row.deviceId
+
 /** One windowed reading behind a vital's detail chart: its day ("YYYY-MM-DD"), the value, and the RAW
  *  source id it came from (a strap id, the "-noop" computed sibling, "apple-health", or "health-connect").
  *  The readings TABLE and the "N readings" header both derive from this ONE list, so they can never
@@ -225,6 +235,8 @@ internal data class VitalReadingRow(
     val time: String,
     val value: String,
     val source: DisplayText,
+    /** The reading's `yyyy-MM-dd` day key (fork: the HRV list's leave-out-of-Charge toggle keys on it). */
+    val day: String = "",
 )
 
 /**
@@ -247,6 +259,7 @@ internal fun vitalReadingRows(
             time = vitalReadingDateLabel(reading.day),
             value = "${format(reading.value)} $unit".trim(),
             source = provenanceDisplayLabel(reading.source, strapDeviceId),
+            day = reading.day,
         )
     }
 

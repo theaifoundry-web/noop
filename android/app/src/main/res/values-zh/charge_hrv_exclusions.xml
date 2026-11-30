@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fork: the per-night "leave this HRV out of Charge" toggle on the HRV readings list. -->
+<resources>
+    <string name="hrv_exclude_hint">点按某一晚，可将该晚的 HRV 排除在 Charge 之外。再次点按即可重新计入。</string>
+    <string name="hrv_left_out_of_charge">未计入 Charge</string>
+</resources>

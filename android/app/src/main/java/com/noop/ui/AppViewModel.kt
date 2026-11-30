@@ -2263,6 +2263,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return if (scaled > 0) scaled else null
     }
 
+    /** Fork: estimated calories for an unsaved stretch (the "Looks like a workout" detail view), using the
+     *  same HR model and resting HR a saved session uses, over the strap HR the detector read. null when
+     *  the window has too little HR to estimate. */
+    suspend fun workoutWindowCalories(from: Long, to: Long): Int? {
+        if (to <= from) return null
+        val samples = runCatching { repository.hrSamplesUnion(deviceId, from, to) }.getOrDefault(emptyList())
+        if (samples.size < 2) return null
+        val restingHR = _today.value?.restingHr?.toDouble() ?: StrainScorer.defaultRestingHR
+        val kcal = Calories.estimateBoutCalories(samples, currentProfile(), profileStore.hrMax.toDouble(), restingHR).first
+        return kcal.roundToInt().takeIf { it > 0 }
+    }
+
     /** Save a retroactive / edited manual workout, then reload. [replacing] is the original on edit. */
     fun saveManualWorkout(row: WorkoutRow, replacing: WorkoutRow? = null) {
         viewModelScope.launch {

@@ -2,6 +2,7 @@ package com.noop.ui
 
 import com.noop.R
 import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,6 +70,28 @@ import java.util.Locale
 /** Generic sport label for a saved auto-detected bout — the user can re-label via Workouts → Edit. */
 private const val AUTO_DETECT_SPORT = "Workout"
 
+/**
+ * Fork: the row source the detail view reads HR for. A saved suggestion is stored as a manual row, so the
+ * detail view reads the same strap ids the saved session will chart from.
+ */
+internal const val AUTO_DETECT_HR_SOURCE = "manual"
+
+/** Fork: steps a minute over a suggested window, or null with no step count or no duration. */
+internal fun autoWorkoutStepsPerMinute(steps: Int?, startSec: Long, endSec: Long): Int? {
+    if (steps == null || steps <= 0) return null
+    val minutes = (endSec - startSec) / 60.0
+    if (minutes <= 0.0) return null
+    return Math.round(steps / minutes).toInt()
+}
+
+/** Fork: share of zone time spent in zone 3 or higher (0–1), or null with no zone time. */
+internal fun autoWorkoutHardShare(zoneMinutes: List<Double>?): Double? {
+    val z = zoneMinutes ?: return null
+    val total = z.sum()
+    if (total <= 0.0) return null
+    return z.drop(2).sum() / total
+}
+
 /** Days of HR history the scan covers — matches the iOS `autoDetectCandidate(daysBack: 2)`. */
 private const val AUTO_DETECT_DAYS_BACK = 2L
 
@@ -133,6 +156,8 @@ fun AutoWorkoutNudgeCard(
     var candidate by remember { mutableStateOf<AutoWorkoutDetector.DetectedWorkout?>(null) }
     // Hide immediately on Save/X without waiting for the next reload (mirrors iOS `handledThisSession`).
     var handledThisSession by remember { mutableStateOf(false) }
+    // Fork: the detail view of the suggested stretch (heart rate, zones, steps, calories).
+    var showDetail by remember { mutableStateOf(false) }
 
     // Re-scan after Today appears / when the data refreshes (days = the recompute trigger; the Android
     // analog of the iOS refreshSeq). All reads + detection run off the main thread. Mirrors `reload()`.
@@ -150,21 +175,69 @@ fun AutoWorkoutNudgeCard(
     }
     val startTime = timeFormatter.format(Instant.ofEpochSecond(w.startSec))
     val endTime = timeFormatter.format(Instant.ofEpochSecond(w.endSec))
-    val prompt = when (val day = autoWorkoutDay(w.startSec)) {
-        AutoWorkoutDay.Today -> uiString(R.string.today_auto_workout_prompt_today, startTime, endTime, w.avgBpm, w.durationMin)
-        AutoWorkoutDay.Yesterday -> uiString(R.string.today_auto_workout_prompt_yesterday, startTime, endTime, w.avgBpm, w.durationMin)
-        is AutoWorkoutDay.OnDate -> {
-            val dateFormatter = remember(locale) {
-                DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale).withZone(ZoneId.systemDefault())
-            }
-            uiString(
-                R.string.today_auto_workout_prompt_date,
-                dateFormatter.format(Instant.ofEpochSecond(day.epochSec)), startTime, endTime, w.avgBpm, w.durationMin,
-            )
-        }
+    // Fork: always name the day, so a suggestion from this morning and one from two days ago read apart.
+    val dateFormatter = remember(locale) {
+        DateTimeFormatter.ofPattern("EEE d MMM", locale).withZone(ZoneId.systemDefault())
+    }
+    val dateLabel = dateFormatter.format(Instant.ofEpochSecond(w.startSec))
+    val dayPrefix = when (autoWorkoutDay(w.startSec)) {
+        AutoWorkoutDay.Today -> "Today · "
+        AutoWorkoutDay.Yesterday -> "Yesterday · "
+        is AutoWorkoutDay.OnDate -> ""
+    }
+    val prompt = uiString(
+        R.string.today_auto_workout_prompt_date,
+        dateLabel, startTime, endTime, w.avgBpm, w.durationMin,
+    )
+
+    val save: (Int?) -> Unit = { kcal ->
+        // Build the manual-style "Workout" row over the detected window (avg HR filled),
+        // saved via the SAME manual path the Workouts screen uses. buildManualRow is pure.
+        val durMin = ((w.endSec - w.startSec) / 60L).toInt().coerceAtLeast(1)
+        val row = WorkoutEditing.buildManualRow(
+            // Save under the ACTIVE strap id (what the Workouts union reads, #200/#814),
+            // mirroring iOS `saveDetectedWorkout`. Not the visibility fix (workoutsUnion
+            // reads "my-whoop" too) but keeps the id consistent with the list + exclusion.
+            deviceId = viewModel.deviceId,
+            startSeconds = w.startSec,
+            durationMin = durMin,
+            sport = AUTO_DETECT_SPORT,
+            avgHr = w.avgBpm,
+            // Fork: the calories the detail view showed, so the saved row says the same.
+            energyKcal = kcal,
+        )
+        // #214 ROOT CAUSE: save on the ViewModel's scope, NOT the card's. Setting
+        // handledThisSession=true removes this card from composition immediately (see the
+        // `return` gate above), which CANCELS its rememberCoroutineScope — so the old
+        // `scope.launch { saveManualWorkout }` was killed before the suspend DB write
+        // committed. The workout never saved and the card kept re-prompting. viewModel
+        // .saveManualWorkout runs on viewModelScope (survives) + reloads the list itself.
+        if (row != null) viewModel.saveManualWorkout(row)
+        showDetail = false
+        handledThisSession = true
+        candidate = null
+    }
+    val dismiss: () -> Unit = {
+        AutoWorkoutPrefs.dismiss(context, w)
+        showDetail = false
+        handledThisSession = true
+        candidate = null
     }
 
-    NoopCard(tint = Palette.accent) {
+    if (showDetail) {
+        AutoWorkoutDetailSheet(
+            vm = viewModel,
+            startSec = w.startSec,
+            endSec = w.endSec,
+            avgBpm = w.avgBpm,
+            peakBpm = w.peakBpm,
+            onSave = save,
+            onNotWorkout = dismiss,
+            onDismiss = { showDetail = false },
+        )
+    }
+
+    NoopCard(tint = Palette.accent, modifier = Modifier.clickable { showDetail = true }) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(modifier = Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -179,11 +252,7 @@ fun AutoWorkoutNudgeCard(
                 }
                 // Standard × dismiss → record the window durably so it never re-prompts.
                 IconButton(
-                    onClick = {
-                        AutoWorkoutPrefs.dismiss(context, w)
-                        handledThisSession = true
-                        candidate = null
-                    },
+                    onClick = dismiss,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .size(Metrics.iconButton)
@@ -198,9 +267,14 @@ fun AutoWorkoutNudgeCard(
                 }
             }
             Text(
-                prompt,
+                dayPrefix + prompt,
                 style = NoopType.footnote,
                 color = Palette.textSecondary,
+            )
+            Text(
+                "Tap to see heart rate, zones, steps and calories.",
+                style = NoopType.footnote,
+                color = Palette.accent,
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -208,43 +282,13 @@ fun AutoWorkoutNudgeCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Button(
-                    onClick = {
-                        // Build the manual-style "Workout" row over the detected window (avg HR filled),
-                        // saved via the SAME manual path the Workouts screen uses. buildManualRow is pure.
-                        val durMin = ((w.endSec - w.startSec) / 60L).toInt().coerceAtLeast(1)
-                        val row = WorkoutEditing.buildManualRow(
-                            // Save under the ACTIVE strap id (what the Workouts union reads, #200/#814),
-                            // mirroring iOS `saveDetectedWorkout`. Not the visibility fix (workoutsUnion
-                            // reads "my-whoop" too) but keeps the id consistent with the list + exclusion.
-                            deviceId = viewModel.deviceId,
-                            startSeconds = w.startSec,
-                            durationMin = durMin,
-                            sport = AUTO_DETECT_SPORT,
-                            avgHr = w.avgBpm,
-                            energyKcal = null,
-                        )
-                        // #214 ROOT CAUSE: save on the ViewModel's scope, NOT the card's. Setting
-                        // handledThisSession=true removes this card from composition immediately (see the
-                        // `return` gate above), which CANCELS its rememberCoroutineScope — so the old
-                        // `scope.launch { saveManualWorkout }` was killed before the suspend DB write
-                        // committed. The workout never saved and the card kept re-prompting. viewModel
-                        // .saveManualWorkout runs on viewModelScope (survives) + reloads the list itself.
-                        if (row != null) viewModel.saveManualWorkout(row)
-                        handledThisSession = true
-                        candidate = null
-                    },
+                    onClick = { save(null) },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Palette.accent, contentColor = Palette.surfaceBase,
                     ),
                 ) { Text(uiString(R.string.l10n_auto_workout_nudge_save_it_01d23661)) }
 
-                OutlinedButton(
-                    onClick = {
-                        AutoWorkoutPrefs.dismiss(context, w)
-                        handledThisSession = true
-                        candidate = null
-                    },
-                ) { Text(uiString(R.string.l10n_auto_workout_nudge_not_a_workout_15c5f784), color = Palette.textSecondary) }
+                OutlinedButton(onClick = dismiss) { Text(uiString(R.string.l10n_auto_workout_nudge_not_a_workout_15c5f784), color = Palette.textSecondary) }
             }
         }
     }

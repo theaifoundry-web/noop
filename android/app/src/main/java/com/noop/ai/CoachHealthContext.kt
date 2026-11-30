@@ -1,15 +1,10 @@
 package com.noop.ai
 
 import android.content.Context
-import com.noop.analytics.BodyExtras
 import com.noop.analytics.BodyExtrasLoader
-import com.noop.analytics.FitnessAgeEngine
-import com.noop.analytics.IntelligenceEngine
 import com.noop.analytics.MarkerCatalog
 import com.noop.analytics.RestInputs
 import com.noop.analytics.RestScorer
-import com.noop.analytics.VitalityEngine
-import com.noop.data.DailyMetric
 import com.noop.data.WhoopRepository
 import com.noop.ui.ProfileStore
 import kotlinx.coroutines.Dispatchers
@@ -30,32 +25,6 @@ object CoachHealthContext {
 
     private fun f1(v: Double) = String.format(Locale.US, "%.1f", v)
     private fun day(ts: Long) = Instant.ofEpochSecond(ts).atZone(ZoneId.systemDefault()).toLocalDate().toString()
-
-    private fun median(a: List<Double>): Double? {
-        if (a.isEmpty()) return null
-        val s = a.sorted(); val n = s.size
-        return if (n % 2 == 1) s[n / 2] else (s[n / 2 - 1] + s[n / 2]) / 2.0
-    }
-
-    /** Body Age factors from the last 7 days, aggregated the way the Health screen and the engine do. */
-    fun bodyAgeContributions(days: List<DailyMetric>, profile: ProfileStore, extras: BodyExtras.Values?): List<VitalityEngine.Contribution> {
-        val last7 = days.takeLast(7)
-        val nights = last7.mapNotNull { it.totalSleepMin }.map { it / 60.0 }.filter { it > 0 }
-        return VitalityEngine.contributions(VitalityEngine.Inputs(
-            chronoAge = profile.age.toDouble(),
-            restingHR = median(last7.mapNotNull { it.restingHr?.toDouble() }),
-            sleepHours = if (nights.isEmpty()) null else nights.average(),
-            sleepConsistency = VitalityEngine.sleepConsistency(nights),
-            rmssd = median(last7.mapNotNull { it.avgHrv }),
-            rmssdNorm = VitalityEngine.rmssdNorm(profile.age.toDouble()),
-            steps = last7.mapNotNull { it.steps?.toDouble() }.takeIf { it.isNotEmpty() }?.average(),
-            bmi = VitalityEngine.bmiOrNull(profile.weightKg, profile.heightCm),
-            restingHRIsSleeping = true,
-            vo2max = runCatching { IntelligenceEngine.weeklyVo2max(last7, profile.toUserProfile()) }.getOrNull(),
-            expectedVO2max = FitnessAgeEngine.expectedVO2max(profile.age.toDouble(), profile.sex),
-            extras = extras,
-        ))
-    }
 
     suspend fun build(ctx: Context, repo: WhoopRepository, activeStrapId: String): String = withContext(Dispatchers.IO) {
         val sb = StringBuilder("<health_context>\n")
@@ -82,15 +51,13 @@ object CoachHealthContext {
         // Body Age.
         val extras = BodyExtrasLoader.load(repo, System.currentTimeMillis() / 1000L, profile.heightCm, profile.sex, profile.age.toDouble())
         runCatching {
-            // Fork: the SAME live number the app shows (FitnessAgeLive), the stored weekly value only as a fallback,
+            // Fork: the SAME weekly number the app shows (FitnessAgeLive), the stored weekly value only as a fallback,
             // so the coach never quotes a different Fitness Age from the screen next to it.
-            val live = runCatching {
-                com.noop.ui.FitnessAgeLive.inputs(days, profile, extras).let { if (profile.age > 0) VitalityEngine.compute(it)?.bodyAge else null }
-            }.getOrNull()
-            val bodyAge = live ?: repo.latestMetricComputedUnion(activeStrapId, "body_age")?.value
-            val contribs = bodyAgeContributions(days, profile, extras)
+            val fa = runCatching { com.noop.ui.FitnessAgeLive.load(repo, activeStrapId, days, profile) }.getOrNull()
+            val bodyAge = fa?.result?.bodyAge ?: repo.latestMetricComputedUnion(activeStrapId, "body_age")?.value
+            val contribs = fa?.contributions.orEmpty()
             if (bodyAge != null || contribs.isNotEmpty()) {
-                sb.append("FITNESS AGE (the app's one age number, also called Body Age): ${bodyAge?.roundToInt() ?: "not computed yet"} (real age ${profile.age}). Factors in years (+ older, − younger): ")
+                sb.append("FITNESS AGE (the app's one age number, also called Body Age; updated weekly for the week ending ${fa?.weekEnd ?: "?"}, blood test not included): ${bodyAge?.roundToInt() ?: "not computed yet"} (real age ${profile.age}). Factors in years (+ older, − younger): ")
                 sb.append(contribs.sortedByDescending { abs(it.lnHazard) }.joinToString("; ") { c ->
                     val y = c.lnHazard * 0.75 / (ln(2.0) / 8.0)
                     "${c.label} ${if (y >= 0) "+" else "−"}${f1(abs(y))}"
@@ -101,9 +68,9 @@ object CoachHealthContext {
         extras?.phenoAge?.let { sb.append("BLOOD AGE (PhenoAge): ${it.roundToInt()} from the blood test of ${extras?.bloodTakenAt?.let { t -> day(t) } ?: "?"}, " +
             "using ${extras?.bloodUsed?.size ?: 0} of 9 markers (${extras?.bloodUsed?.joinToString(", ")}" +
             "${extras?.bloodSubstitutes?.takeIf { s -> s.isNotEmpty() }?.entries?.joinToString(prefix = "; stand-ins: ") { (k, v) -> "$k from $v" } ?: ""}). " +
-            "Blood counts for ${((extras?.bloodWeight ?: 0.0) * 100).roundToInt()}% of Fitness Age (25% max for a full, recent panel); " +
+            "It is shown on its own and is not part of Fitness Age; " +
             "missing markers count as average: ${extras?.phenoMissing?.joinToString(", ")?.ifEmpty { "none" }}.\n") }
-        if (extras != null && extras.phenoAge == null) sb.append("No blood age counted (Fitness Age uses band and scale factors only); markers not found: ${extras.phenoMissing.joinToString(", ")}.\n")
+        if (extras != null && extras.phenoAge == null) sb.append("No blood age yet; markers not found: ${extras.phenoMissing.joinToString(", ")}.\n")
         extras?.let { sb.append("Smart-scale report: ${it.lastScaleAt?.let { t -> "last ${day(t)}" } ?: "none uploaded"} (weekly uploads expected).\n") }
 
         // Lab Book values (blood + body + stand-up), latest per marker plus the previous one for trend.

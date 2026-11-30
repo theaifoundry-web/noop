@@ -5,7 +5,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.math.ln
 
 /** Fork: blood age from a partial panel, its stand-ins, and its fixed share of Fitness Age. */
 class BloodPartialTest {
@@ -70,22 +69,13 @@ class BloodPartialTest {
         assertEquals(t, v.bloodTakenAt)
     }
 
-    @Test fun bloodIsBlendedAtItsShare() {
+    @Test fun bloodIsNotPartOfFitnessAge() {
         val base = VitalityEngine.Inputs(chronoAge = 30.0, restingHR = 70.0, sleepHours = 6.0, steps = 4000.0, bmi = 27.0)
         val noBlood = VitalityEngine.compute(base)!!
         val x = BodyExtras.Values(phenoAge = 40.0, bloodGapYears = 10.0, bloodCoverage = 1.0, bloodRecency = 1.0,
             bloodUsed = PhenoAge.REQUIRED, phenoMissing = emptyList())
         val withBlood = VitalityEngine.compute(base.copy(extras = x))!!
-        val w = BodyExtras.BLOOD_SHARE
-        val expected = 30.0 + (1 - w) * (noBlood.bodyAge - 30.0) + w * 10.0
-        assertEquals(expected, withBlood.bodyAge, 1e-9)
-        val blood = withBlood.contributions.first { it.key == "blood" }
-        assertEquals(w * 10.0, blood.lnHazard * 0.75 / (ln(2.0) / 8.0), 1e-9)
-        // No usable blood test: the other factors carry the full weight, unchanged.
-        val empty = VitalityEngine.compute(base.copy(extras = BodyExtras.Values()))!!
-        assertEquals(noBlood.bodyAge, empty.bodyAge, 1e-9)
-        // An old test fades out.
-        val old = VitalityEngine.compute(base.copy(extras = x.copy(bloodRecency = 0.5)))!!
-        assertEquals(30.0 + (1 - w / 2) * (noBlood.bodyAge - 30.0) + w / 2 * 10.0, old.bodyAge, 1e-9)
+        assertEquals(noBlood.bodyAge, withBlood.bodyAge, 1e-9)
+        assertTrue(withBlood.contributions.none { it.key == "blood" })
     }
 }

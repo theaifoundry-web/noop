@@ -2,18 +2,23 @@ package com.noop.ui
 
 import com.noop.analytics.BodyExtras
 import com.noop.analytics.BodyExtrasLoader
-import com.noop.analytics.FitnessAgeEngine
+import com.noop.analytics.FitnessAgeWeek
 import com.noop.analytics.IntelligenceEngine
+import com.noop.analytics.RestInputs
 import com.noop.analytics.VitalityEngine
 import com.noop.data.DailyMetric
+import com.noop.data.WhoopRepository
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Fork: ONE Fitness Age for the whole app. It is the mortality-hazard Body Age (VitalityEngine) worked out
- * live from the last 7 days, the profile, the smart-scale report and the blood test, so Today, Health and
- * the detail screen always show the same number and a new upload counts straight away.
- * The old VO₂max-only age (FitnessAgeEngine) is now just one input: the "Cardio fitness" factor.
+ * Fork: ONE Fitness Age for the whole app: the mortality-hazard Body Age (VitalityEngine) for the last
+ * complete week (see [FitnessAgeWeek]), so Today, Health, the coach and the stored weekly value always show
+ * the same number, and it changes once a week rather than every morning. Inputs are the week's band data,
+ * the profile, the smart-scale report as of the week's end, and the Sleep score's own regularity. The
+ * blood test is not part of it.
  */
 internal object FitnessAgeLive {
     data class State(
@@ -22,46 +27,41 @@ internal object FitnessAgeLive {
         val extras: BodyExtras.Values?,
         val vo2max: Double?,
         val expectedVo2max: Double?,
+        /** The Saturday that ends the week this Fitness Age is for. */
+        val weekEnd: LocalDate,
     )
 
-    private fun median(a: List<Double>): Double? {
-        if (a.isEmpty()) return null
-        val s = a.sorted(); val n = s.size
-        return if (n % 2 == 1) s[n / 2] else (s[n / 2 - 1] + s[n / 2]) / 2.0
-    }
+    suspend fun load(vm: AppViewModel, days: List<DailyMetric>, profile: ProfileStore): State =
+        load(vm.repo, vm.activeStrapId, days, profile)
 
-    /** Same inputs and aggregation as the weekly IntelligenceEngine write (median HR/HRV, mean sleep/steps). */
-    fun inputs(days: List<DailyMetric>, profile: ProfileStore, extras: BodyExtras.Values?): VitalityEngine.Inputs {
-        val last7 = days.takeLast(7)
-        val nights = last7.mapNotNull { it.totalSleepMin }.map { it / 60.0 }.filter { it > 0 }
-        val hrvs = last7.mapNotNull { it.avgHrv }
-        val rhrs = last7.mapNotNull { it.restingHr }.map { it.toDouble() }
-        val steps = last7.mapNotNull { it.steps }.map { it.toDouble() }
-        val age = profile.age.toDouble()
-        return VitalityEngine.Inputs(
-            chronoAge = age, restingHR = median(rhrs), sleepHours = nights.takeIf { it.isNotEmpty() }?.average(),
-            sleepConsistency = VitalityEngine.sleepConsistency(nights),
-            rmssd = median(hrvs), rmssdNorm = VitalityEngine.rmssdNorm(age),
-            steps = steps.takeIf { it.isNotEmpty() }?.average(),
-            bmi = VitalityEngine.bmiOrNull(profile.weightKg, profile.heightCm),
-            restingHRIsSleeping = true,
-            vo2max = runCatching { IntelligenceEngine.weeklyVo2max(last7, profile.toUserProfile()) }.getOrNull(),
-            expectedVO2max = FitnessAgeEngine.expectedVO2max(age, profile.sex),
-            extras = extras,
-        )
-    }
-
-    suspend fun load(vm: AppViewModel, days: List<DailyMetric>, profile: ProfileStore): State = withContext(Dispatchers.Default) {
-        val extras = runCatching {
-            BodyExtrasLoader.load(vm.repo, System.currentTimeMillis() / 1000L, profile.heightCm, profile.sex, profile.age.toDouble())
-        }.getOrNull()
-        val inp = inputs(days, profile, extras)
-        State(
-            result = if (profile.age > 0) VitalityEngine.compute(inp) else null,
-            contributions = VitalityEngine.contributions(inp),
-            extras = extras,
-            vo2max = inp.vo2max,
-            expectedVo2max = inp.expectedVO2max,
-        )
-    }
+    suspend fun load(repo: WhoopRepository, activeStrapId: String, days: List<DailyMetric>, profile: ProfileStore): State =
+        withContext(Dispatchers.Default) {
+            val zone = ZoneId.systemDefault()
+            val end = FitnessAgeWeek.weekEnd(LocalDate.now(zone))
+            val endSec = end.plusDays(1).atStartOfDay(zone).toEpochSecond() - 1
+            val age = profile.age.toDouble()
+            val extras = runCatching { BodyExtrasLoader.load(repo, endSec, profile.heightCm, profile.sex, age) }.getOrNull()
+            val regularity = runCatching {
+                FitnessAgeWeek.regularityAt(
+                    repo.metricSeriesComputedUnion(activeStrapId, RestInputs.KEY_CONSISTENCY,
+                        FitnessAgeWeek.weekStart(end).toString(), end.toString()).associate { it.day to it.value },
+                    end,
+                )
+            }.getOrNull()
+            val week = FitnessAgeWeek.daysIn(days, end)
+            val inp = FitnessAgeWeek.inputs(
+                week = week, age = age, sex = profile.sex,
+                bmi = VitalityEngine.bmiOrNull(profile.weightKg, profile.heightCm),
+                vo2max = runCatching { IntelligenceEngine.weeklyVo2max(week, profile.toUserProfile()) }.getOrNull(),
+                regularity = regularity, extras = extras,
+            )
+            State(
+                result = if (profile.age > 0) VitalityEngine.compute(inp) else null,
+                contributions = VitalityEngine.contributions(inp),
+                extras = extras,
+                vo2max = inp.vo2max,
+                expectedVo2max = inp.expectedVO2max,
+                weekEnd = end,
+            )
+        }
 }

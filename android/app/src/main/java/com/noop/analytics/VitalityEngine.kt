@@ -15,6 +15,9 @@ object VitalityEngine {
 
     private const val lnHazardPerYear = 0.6931471805599453 / 8.0   // ln(2)/8 ≈ 0.0866
     private const val overlapShrink = 0.75
+    /** Fork: reference timing-regularity credit and log-hazard per unit of it, see [contributions]. */
+    const val REGULARITY_REFERENCE = 0.5
+    const val REGULARITY_LN_PER_UNIT = 0.30
     const val minBodyAge = 20.0
     const val maxBodyAge = 90.0
     private const val vitalityPerYear = 2.5
@@ -28,6 +31,10 @@ object VitalityEngine {
         val expectedVO2max: Double? = null,
         val sleepHours: Double? = null,
         val sleepConsistency: Double? = null,
+        /** Fork: bed/wake TIMING regularity (0–1, [SleepTiming.timingConsistency]), the same number the Sleep
+         *  score's "Regular bed and wake times" uses. When set it replaces [sleepConsistency], so the two
+         *  screens can never disagree about how regular your sleep is. */
+        val sleepRegularity: Double? = null,
         val rmssd: Double? = null,
         val rmssdNorm: Double? = null,
         val steps: Double? = null,
@@ -96,7 +103,14 @@ object VitalityEngine {
             val dev = maxOf(0.0, abs(it - 7.5) - 0.5)
             out.add(Contribution("sleep", "Sleep duration", dev.coerceIn(0.0, 3.0) * 0.110))
         }
-        inputs.sleepConsistency?.let {
+        val timing = inputs.sleepRegularity
+        if (timing != null) {
+            // Fork: timing credit 0.5 (bed and wake times moving by about 50 minutes) is the reference. Full
+            // credit (within ~15 min) to none (90 min or more) spans ln 0.30 ≈ HR 1.35, between the adjusted
+            // regularity–mortality gradient in UK Biobank (Windred 2024) and bedtime SD > 90 min in MESA
+            // (Huang & Redline 2019). About ±1.3 years at the ends.
+            out.add(Contribution("consistency", "Sleep regularity", (REGULARITY_REFERENCE - timing.coerceIn(0.0, 1.0)) * REGULARITY_LN_PER_UNIT))
+        } else inputs.sleepConsistency?.let {
             out.add(Contribution("consistency", "Sleep regularity", (0.75 - it.coerceIn(0.0, 1.0)) * 0.450))
         }
         val h = inputs.rmssd; val norm = inputs.rmssdNorm
@@ -116,16 +130,7 @@ object VitalityEngine {
             // composition was absent from Body Age entirely, so an overweight wearer never aged on it.
             out.add(Contribution("bmi", "Body mass index", ((it.coerceIn(25.0, 40.0) - 25.0) / 5.0) * 0.270))
         }
-        // Fork: blend the blood age in at its share (BodyExtras.Values.bloodWeight, at most 25%): every other
-        // factor keeps (1 − share) of its pull, and blood adds share × (blood age − your age) years. With no
-        // usable blood test the share is 0 and the other factors carry the full weight.
-        val gap = ex?.bloodGapYears
-        val w = ex?.bloodWeight ?: 0.0
-        if (gap != null && w > 0.0) {
-            for (i in out.indices) out[i] = out[i].copy(lnHazard = out[i].lnHazard * (1 - w))
-            val years = w * gap.coerceIn(-15.0, 15.0)
-            out.add(Contribution("blood", "Blood test", years * lnHazardPerYear / overlapShrink))
-        }
+        // Fork: the blood test is no longer part of Fitness Age. The blood age is shown on its own in the Lab Book.
         return out
     }
 

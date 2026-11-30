@@ -2139,12 +2139,10 @@ object IntelligenceEngine {
         // AnalysisPhaseMarks for why Android stops here and Swift does not.
         val postLoop = AnalysisPhaseMarks()
         // ── Fitness Age (Phase 2) , weekly, keyed to the week's Saturday ──
-        val fa7 = dailies.sortedBy { it.day }.takeLast(7)
-        val faRHRs = fa7.mapNotNull { it.restingHr }.map { it.toDouble() }
         // Gate + compute Fitness Age on the UNION of the pre-rewrite persisted history and THIS pass's
         // fresh scores (by day, fresh wins) , so an RHR night counts whether it survives in the store OR was
         // just scored, whether it sits under this id or a re-added strap's sibling id, or came from an
-        // import. Kept SEPARATE from `fa7` so Vitality (below), which already computes, is untouched. The
+        // import. Vitality (below) takes its week from the same union. The
         // gate + compute live in [fitnessAgeRows] so the manual "refresh Fitness Age" button applies the
         // SAME rule (no drift).
         val faGateByDay = LinkedHashMap<String, DailyMetric>()
@@ -2167,25 +2165,22 @@ object IntelligenceEngine {
         // ≥3 inputs. Resting HR, sleep duration + regularity, HRV-vs-age-norm, steps, BMI, and the weekly
         // VO₂max estimate against the FRIEND age/sex median (cardiorespiratory fitness is the strongest
         // single mortality predictor of the set, so leaving it out let an unfit wearer read young).
-        val vNights = fa7.mapNotNull { it.totalSleepMin }.map { it / 60.0 }.filter { it > 0 }
-        val vHRVs = fa7.mapNotNull { it.avgHrv }
-        val vSteps = fa7.mapNotNull { it.steps }.map { it.toDouble() }
-        val vInputs = VitalityEngine.Inputs(
-            chronoAge = profile.age,
-            restingHR = if (faRHRs.isEmpty()) null else medianOfDoubles(faRHRs),
-            sleepHours = if (vNights.isEmpty()) null else vNights.average(),
-            sleepConsistency = VitalityEngine.sleepConsistency(vNights),
-            rmssd = if (vHRVs.isEmpty()) null else medianOfDoubles(vHRVs),
-            rmssdNorm = VitalityEngine.rmssdNorm(profile.age),
-            steps = if (vSteps.isEmpty()) null else vSteps.average(),
+        // Fork: the last COMPLETE week (Sunday to Saturday), the same window, regularity and inputs the screens
+        // use (FitnessAgeWeek / FitnessAgeLive), so the stored weekly value and the live one are one number.
+        // Regularity is the Sleep score's own bed/wake-time measure; the blood test is not part of it.
+        val vToday = java.time.LocalDate.ofEpochDay(Math.floorDiv(nowLocalMidnight + tzOffsetSeconds, SECONDS_PER_DAY))
+        val vEnd = FitnessAgeWeek.weekEnd(vToday)
+        val vWeek = FitnessAgeWeek.daysIn(faGateByDay.values.toList(), vEnd)
+        val vRegularity = FitnessAgeWeek.regularityAt(
+            vWeek.mapNotNull { d -> RestInputs.get(d.day)?.consistency?.let { d.day to it } }.toMap(), vEnd)
+        val vEndSec = (vEnd.plusDays(1).toEpochDay() * SECONDS_PER_DAY) - tzOffsetSeconds - 1
+        val vInputs = FitnessAgeWeek.inputs(
+            week = vWeek, age = profile.age, sex = profile.sex,
             bmi = VitalityEngine.bmiOrNull(profile.weightKg, profile.heightCm),
-            restingHRIsSleeping = true,
-            vo2max = weeklyVo2max(fa7, profile),
-            expectedVO2max = FitnessAgeEngine.expectedVO2max(profile.age, profile.sex),
-            // Fork: smart-scale body composition and the blood age (PhenoAge) from the Lab Book.
-            extras = BodyExtrasLoader.load(repo, System.currentTimeMillis() / 1000L, profile.heightCm, profile.sex, profile.age))
+            vo2max = weeklyVo2max(vWeek, profile), regularity = vRegularity,
+            extras = BodyExtrasLoader.load(repo, vEndSec, profile.heightCm, profile.sex, profile.age))
         VitalityEngine.compute(vInputs)?.let { vRes ->
-            val satKey = saturdayKeyOnOrBefore(newestDay)
+            val satKey = vEnd.toString()
             repo.upsertMetricSeries(listOf(
                 MetricSeriesRow(deviceId = computedId, day = satKey, key = "vitality", value = vRes.vitality),
                 MetricSeriesRow(deviceId = computedId, day = satKey, key = "body_age", value = vRes.bodyAge)))

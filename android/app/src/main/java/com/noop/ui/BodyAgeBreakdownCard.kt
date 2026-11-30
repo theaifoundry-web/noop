@@ -25,7 +25,7 @@ internal fun contributionYears(c: VitalityEngine.Contribution): Double = c.lnHaz
  * share of the total pull, as a diverging bar (green = makes you younger, amber = older).
  */
 @Composable
-internal fun BodyAgeBreakdownCard(contributions: List<VitalityEngine.Contribution>, extras: BodyExtras.Values?, chronoAge: Int) {
+internal fun BodyAgeBreakdownCard(contributions: List<VitalityEngine.Contribution>, extras: BodyExtras.Values?, weekLabel: String? = null) {
     if (contributions.isEmpty()) return
     val years = contributions.map { it to contributionYears(it) }
     val totalAbs = years.sumOf { abs(it.second) }.takeIf { it > 1e-9 } ?: 1.0
@@ -52,14 +52,14 @@ internal fun BodyAgeBreakdownCard(contributions: List<VitalityEngine.Contributio
                 },
                 helpsLabel = "Younger", hurtsLabel = "Older",
             )
-            // Smart-scale upload status (weekly) and blood age.
+            // Smart-scale upload status (weekly).
             val status = BodyExtras.scaleStatus(extras?.lastScaleAt, now)
             val rag = when (status) { 0 -> Rag.GREEN; 1 -> Rag.AMBER; else -> Rag.RED }
             val last = extras?.lastScaleAt
             RagTag(rag, if (last == null) "No smart-scale report yet" else "Smart scale: last report ${daysAgo(last, now)}")
-            Text(bloodWeightLine(extras, chronoAge), style = NoopType.subhead, color = Palette.textSecondary)
-            bloodGapsLine(extras)?.let { Text(it, style = NoopType.caption, color = Palette.textTertiary) }
-            Text("Live: a new blood test or scale report counts straight away. A wellness estimate from published risk studies, not a medical age.", style = NoopType.caption, color = Palette.textTertiary)
+            Text("Updated once a week from weekly averages" + (weekLabel?.let { " (week of $it)" } ?: "") +
+                ". A new scale report counts from the next weekly update. Your blood test is not part of Fitness Age. " +
+                "A wellness estimate from published risk studies, not a medical age.", style = NoopType.caption, color = Palette.textTertiary)
         }
     }
 }
@@ -78,17 +78,15 @@ private fun daysAgo(ts: Long, now: Long): String {
 private fun factorNote(key: String, x: BodyExtras.Values?): String? = when (key) {
     "rhr" -> "Sleeping resting heart rate, converted to a seated value. Every 10 bpm above 65 adds risk."
     "vo2max" -> "Estimated cardio fitness against the average for your age and sex. The strongest single factor."
-    "sleep" -> "Average sleep. 7 to 8 hours is the low-risk range."
-    "consistency" -> "How regular your sleep is."
-    "hrv" -> "Overnight heart-rate variability against the norm for your age."
-    "steps" -> "Average daily steps. Benefit grows up to about 11,000."
+    "sleep" -> "Average sleep over the week. 7 to 8 hours is the low-risk range."
+    "consistency" -> "How much your bedtimes and wake times move, the same measure as \"Regular bed and wake times\" in your sleep score. Within about 15 minutes takes years off; 90 minutes or more adds them."
+    "hrv" -> "Weekly median overnight heart-rate variability against the norm for your age."
+    "steps" -> "Average daily steps over the week. Benefit grows up to about 11,000."
     "bmi" -> "Body mass index from your profile. Replaced by body fat once you upload a smart-scale report."
     "body_fat" -> x?.bodyFatPct?.let { "Median of your last 60 days of scale readings: ${String.format(Locale.US, "%.1f", it)}%. " +
         "Counts above ${BodyExtras.bodyFatReference(x?.female == true).roundToInt()}%." }
     "visceral_fat" -> x?.visceralFat?.let { "Visceral fat index ${it.roundToInt()}. Counts above 10." }
     "lean_mass" -> x?.ffmi?.let { "Lean mass index ${String.format(Locale.US, "%.1f", it)} kg/m². Counts below ${BodyExtras.ffmiReference(x?.female == true).roundToInt()}." }
-    "blood" -> if (x?.phenoAge == null) null else "Blood age ${x.phenoAge.roundToInt()} from ${x.bloodUsed.size} of 9 markers. " +
-        "The % here is its share of the pull; the blood test itself counts for ${(x.bloodWeight * 100).roundToInt()}% of Fitness Age."
     else -> null
 }
 
@@ -99,22 +97,11 @@ internal fun bloodMarkerName(key: String, x: BodyExtras.Values?): String {
     return "$name (from ${MarkerCatalog.definition(sub)?.displayName ?: sub})"
 }
 
-/** Fork: how much the blood test counts in Fitness Age right now, and from which markers. */
+/** Fork: which markers the blood age came from. The blood age is shown on its own, not inside Fitness Age. */
 internal fun bloodWeightLine(x: BodyExtras.Values?, chronoAge: Int): String {
-    val p = x?.phenoAge
-    if (x == null || p == null || x.bloodWeight <= 0.0) {
-        return "No blood test is counted, so your band and scale factors carry 100% of your Fitness Age."
-    }
-    val pct = (x.bloodWeight * 100).roundToInt()
-    val full = (BodyExtras.BLOOD_SHARE * 100).roundToInt()
-    val why = buildList {
-        if (x.bloodCoverage < 0.995) add("the test had ${(x.bloodCoverage * 100).roundToInt()}% of the full panel")
-        if (x.bloodRecency < 0.995) add("the test is getting old")
-    }
-    return "Blood test: blood age ${p.roundToInt()} vs your age $chronoAge, from ${x.bloodUsed.size} of 9 markers " +
-        "(${x.bloodUsed.joinToString(", ") { bloodMarkerName(it, x) }}). It counts for $pct% of your Fitness Age" +
-        (if (why.isEmpty()) "" else " (up to $full% for a full, recent panel; lower because ${why.joinToString(" and ")})") +
-        ". Your band and scale factors carry the other ${100 - pct}%."
+    val p = x?.phenoAge ?: return "No blood age yet."
+    return "Blood age ${p.roundToInt()} vs your age $chronoAge, from ${x.bloodUsed.size} of 9 markers " +
+        "(${x.bloodUsed.joinToString(", ") { bloodMarkerName(it, x) }}). It is shown on its own and is not part of your Fitness Age."
 }
 
 /** Fork: what was missing or skipped from the blood test, or null when nothing was. */

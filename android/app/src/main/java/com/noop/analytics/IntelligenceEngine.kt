@@ -1721,42 +1721,13 @@ object IntelligenceEngine {
             if (recoveryTraceSink != null) {
                 for (line in recoveryTraceLines(daily, baselines2, respForCharge)) recoveryTraceSink(line)
             }
-            // Fork: store this night's extra Rest inputs so every screen recomputes the same score.
-            val restIn = RestInputs.Inputs(
-                consistency = sleepConsistency,
-                needHours = sleepNeedHours,
-                windDown = SleepTiming.windDownCredit(res.preSleepHr, daily.restingHr?.toDouble()),
-                preSleepHr = res.preSleepHr,
+            // Fork: the night's metricSeries rows (Rest inputs + score, SpO2 candidate, HRV over-count, the
+            // #1169 shadow RHR) are built in addNightSeriesRows, kept out of this method's JVM size budget.
+            addNightSeriesRows(
+                restRows, computedId, daily, res.preSleepHr, sleepConsistency, sleepNeedHours,
+                spo2CandidateByDay[daily.day], hrvOverCountByDay[daily.day],
+                primarySessionRHRByDay[daily.day], primarySessionRHRCoverageByDay[daily.day],
             )
-            RestInputs.put(daily.day, restIn)
-            restRows.addAll(RestInputs.rows(computedId, daily.day, restIn))
-            RestScorer.restFromDaily(daily)?.let { rest ->
-                restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "sleep_performance", value = rest))
-            }
-            // #103: persist the SpO₂ candidate @82 nightly mean to metricSeries as "spo2_candidate" so the
-            // Blood Oxygen tile can surface it as a "strap estimate (unverified)" fallback when the toggle
-            // is ON. Written under the "-noop" computed device ID, never to `spo2Pct`.
-            spo2CandidateByDay[daily.day]?.let { cand ->
-                restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "spo2_candidate", value = cand.toDouble()))
-            }
-            // #1118: persist the HRV over-count flag (1/0) so the HRV card can mark an over-counted 4.0
-            // night's reading "unverified" until the two-channel de-dup lands. 0 written on a clean night
-            // (not just absent) so a night that flips clean on re-score clears its prior flag.
-            hrvOverCountByDay[daily.day]?.let { oc ->
-                restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "hrv_rr_overcount", value = if (oc) 1.0 else 0.0))
-            }
-            // #1169 shadow metric: the primary-session mean RHR, stored beside the shipped floor
-            // (daily.restingHr) under the "-noop" computed ID. Instrumentation only — never shown, never
-            // scored — for later mean-vs-floor evaluation from exports.
-            primarySessionRHRByDay[daily.day]?.let { v ->
-                restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "rhr_primary_session", value = v))
-            }
-            // #1169: its coverage inputs beside the mean — valid-sample count + primary-session duration (s)
-            // — so a thin-coverage night can be down-weighted in the later holdout. Raw inputs, not a fraction.
-            primarySessionRHRCoverageByDay[daily.day]?.let { cov ->
-                restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "rhr_primary_session_valid_samples", value = cov.validSamples.toDouble()))
-                restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "rhr_primary_session_duration_s", value = cov.durationSec))
-            }
 
             out.add(
                 Computed(
@@ -2127,6 +2098,56 @@ object IntelligenceEngine {
             measuredResting, effortMethod)
 
         return out to healDropped.size
+    }
+
+    /**
+     * One scored night's metricSeries rows, appended to [restRows] in the order analyzeRecentOnCpu used to
+     * write them inline: the fork's Rest inputs and Rest score, the #103 SpO2 candidate, the #1118 HRV
+     * over-count flag, and the #1169 primary-session resting HR with its coverage. Extracted to keep
+     * analyzeRecentOnCpu inside its instrumented size budget (IntelligenceEngineJacocoBudgetTest).
+     */
+    private fun addNightSeriesRows(
+        restRows: MutableList<MetricSeriesRow>,
+        computedId: String,
+        daily: DailyMetric,
+        preSleepHr: Double?,
+        sleepConsistency: Double?,
+        sleepNeedHours: Double?,
+        spo2Candidate: Int?,
+        hrvOverCount: Boolean?,
+        primaryRhr: Double?,
+        primaryCoverage: PrimarySessionRestingHR.Coverage?,
+    ) {
+        // Fork: store this night's extra Rest inputs so every screen recomputes the same score.
+        val restIn = RestInputs.Inputs(
+            consistency = sleepConsistency,
+            needHours = sleepNeedHours,
+            windDown = SleepTiming.windDownCredit(preSleepHr, daily.restingHr?.toDouble()),
+            preSleepHr = preSleepHr,
+        )
+        RestInputs.put(daily.day, restIn)
+        restRows.addAll(RestInputs.rows(computedId, daily.day, restIn))
+        RestScorer.restFromDaily(daily)?.let { rest ->
+            restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "sleep_performance", value = rest))
+        }
+        // #103: the SpO2 candidate @82 nightly mean, written under the "-noop" computed id as "spo2_candidate"
+        // (a "strap estimate (unverified)" fallback for the Blood Oxygen tile), never to `spo2Pct`.
+        spo2Candidate?.let { cand ->
+            restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "spo2_candidate", value = cand.toDouble()))
+        }
+        // #1118: the HRV over-count flag (1/0); 0 on a clean night so a night that flips clean clears it.
+        hrvOverCount?.let { oc ->
+            restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "hrv_rr_overcount", value = if (oc) 1.0 else 0.0))
+        }
+        // #1169 shadow metric: the primary-session mean RHR beside the shipped floor. Instrumentation only.
+        primaryRhr?.let { v ->
+            restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "rhr_primary_session", value = v))
+        }
+        // #1169: its coverage inputs (valid-sample count + primary-session duration in seconds).
+        primaryCoverage?.let { cov ->
+            restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "rhr_primary_session_valid_samples", value = cov.validSamples.toDouble()))
+            restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "rhr_primary_session_duration_s", value = cov.durationSec))
+        }
     }
 
     private suspend fun persistFitnessVitalityAndSteps(

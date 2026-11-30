@@ -2615,6 +2615,8 @@
     <string name="workout_action_delete">Usuń</string>
     <string name="workout_action_end">Zakończ</string>
     <string name="workout_action_recording">Nagrywanie treningu</string>
+    <string name="workout_view_minimise">Zminimalizuj trening</string>
+    <string name="workout_pill_return_to_workout">Wróć do treningu: %1$s</string>
     <string name="workout_action_paused">Wstrzymano</string>
     <string name="workout_delete_title">Usunąć ten trening?</string>
     <string name="workout_delete_message">Spowoduje to zatrzymanie nagrywania i trwałe odrzucenie treningu.</string>

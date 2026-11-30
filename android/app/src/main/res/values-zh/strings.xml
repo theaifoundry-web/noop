@@ -2511,6 +2511,8 @@
     <string name="workout_action_delete">删除</string>
     <string name="workout_action_end">结束</string>
     <string name="workout_action_recording">正在记录锻炼</string>
+    <string name="workout_view_minimise">最小化锻炼</string>
+    <string name="workout_pill_return_to_workout">返回你的%1$s锻炼</string>
     <string name="workout_action_paused">已暂停</string>
     <string name="workout_delete_title">删除此次锻炼？</string>
     <string name="workout_delete_message">这将停止记录并永久丢弃此次锻炼。</string>

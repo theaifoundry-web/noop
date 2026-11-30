@@ -1,5 +1,8 @@
 package com.noop.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import android.content.Context
 import androidx.annotation.StringRes
 import androidx.compose.animation.core.CubicBezierEasing
@@ -523,6 +526,21 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
     // survives the inbox sheet closing — the tap dismisses the inbox and presents this over the app.
     var showWhatsNewFromInbox by remember { mutableStateOf(false) }
 
+    // Live workout, app-wide. The full-screen workout view used to be a Dialog owned by whichever screen
+    // launched it, so it could only be reopened from there, and leaving that screen closed it for good.
+    // It now lives here: Back or the minimise button hides it, the workout keeps recording, and the
+    // floating pill below brings it back from any screen.
+    val activeWorkout by viewModel.activeWorkout.collectAsStateWithLifecycle()
+    val workoutViewShown by viewModel.workoutViewShown.collectAsStateWithLifecycle()
+    // Back at the root of the app would finish the Activity and clear the ViewModel that is collecting
+    // the workout's heart rate. While a workout records, send the app to the background instead, the same
+    // as Home, so Back can never end or interrupt a session. Only at the root: anywhere deeper, Back pops
+    // the screen as usual (the NavHost's own handler has something to pop, and this one is disabled).
+    val activity = context as? android.app.Activity
+    BackHandler(enabled = activeWorkout != null && backStack != null && nav.previousBackStackEntry == null) {
+        activity?.moveTaskToBack(true)
+    }
+
     // #1836: an overlay container, not a bottomBar slot. The slot sat OUTSIDE the screen content, so a
     // screen's own backdrop (LiquidScreenSky / BackgroundImageBackdrop) stopped where the bar began and
     // the bar's 0.80 "glass" had nothing behind it but surfaceBase — a bar built to float rendered as a
@@ -587,6 +605,9 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                         onTabSelected = { dest ->
                             if (dest.route != currentRoute) nav.navigateTopLevel(dest.route)
                         },
+                        // Local height only, for the workout pill's clearance. NOT published to
+                        // BottomBarStyleStore.barHeight: in this layout content must not add it again.
+                        modifier = Modifier.onSizeChanged { barHeightPx = it.height },
                     )
                 }
             },
@@ -660,10 +681,9 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                         onOpenCoach = { nav.navigateTopLevel(Destination.Coach.route) },
                         // The "workout in progress" indicator: raise the one-shot the Live screen consumes to
                         // re-open the in-exercise overlay, then route to Live. One tap from Today (iOS parity).
-                        onOpenActiveWorkout = {
-                            viewModel.openActiveWorkout()
-                            nav.navigate(Destination.Live.route)
-                        },
+                        // The "workout in progress" indicator reopens the app-level live-workout view in
+                        // place. No route change: the view floats over whatever screen is underneath.
+                        onOpenActiveWorkout = { viewModel.showWorkoutView() },
                         // The liquid header's strap battery ring taps through to Devices (iOS parity: the
                         // battery ring → router.openDevices()).
                         onOpenDevices = { nav.navigateTopLevel(Destination.Devices.route) },
@@ -929,6 +949,32 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                 Surface(modifier = Modifier.fillMaxSize(), color = Palette.surfaceBase) {
                     WhatsNewSheet(onClose = { showWhatsNewFromInbox = false })
                 }
+            }
+        }
+
+        // The floating "workout in progress" pill: on every screen while a workout records and its
+        // full-screen view is closed. Bottom-START on purpose, the AI coach button owns bottom-END, so
+        // the two never overlap. Lifted clear of the bottom bar by the bar's MEASURED height, in both
+        // layouts (the slot bar reports its height into the same [barHeightPx] for this alone).
+        val runningWorkout = activeWorkout
+        if (runningWorkout != null && !workoutViewShown) {
+            val liveBpm by viewModel.bpm.collectAsStateWithLifecycle()
+            ActiveWorkoutPill(
+                workout = runningWorkout,
+                bpm = liveBpm,
+                onClick = { viewModel.showWorkoutView() },
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = Metrics.space16, bottom = barHeight + Metrics.space12),
+            )
+        }
+
+        if (runningWorkout != null && workoutViewShown) {
+            Dialog(
+                onDismissRequest = { viewModel.hideWorkoutView() },
+                properties = DialogProperties(usePlatformDefaultWidth = false),
+            ) {
+                LiveWorkoutScreen(vm = viewModel, onClose = { viewModel.hideWorkoutView() })
             }
         }
 

@@ -2605,6 +2605,8 @@
     <string name="workout_action_delete">Eliminar</string>
     <string name="workout_action_end">Finalizar</string>
     <string name="workout_action_recording">Grabando entrenamiento</string>
+    <string name="workout_view_minimise">Minimizar entrenamiento</string>
+    <string name="workout_pill_return_to_workout">Volver a tu entrenamiento de %1$s</string>
     <string name="workout_action_paused">En pausa</string>
     <string name="workout_delete_title">¿Eliminar este entrenamiento?</string>
     <string name="workout_delete_message">Esto detiene la grabación y descarta permanentemente el entrenamiento.</string>

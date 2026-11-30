@@ -2618,6 +2618,8 @@
     <string name="workout_action_delete">Löschen</string>
     <string name="workout_action_end">Beenden</string>
     <string name="workout_action_recording">Workout wird aufgezeichnet</string>
+    <string name="workout_view_minimise">Workout minimieren</string>
+    <string name="workout_pill_return_to_workout">Zurück zu deinem %1$s-Workout</string>
     <string name="workout_action_paused">Pausiert</string>
     <string name="workout_delete_title">Dieses Workout löschen?</string>
     <string name="workout_delete_message">Dadurch wird die Aufzeichnung beendet und das Workout endgültig verworfen.</string>

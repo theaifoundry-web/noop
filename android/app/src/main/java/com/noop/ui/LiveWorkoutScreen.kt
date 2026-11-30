@@ -22,7 +22,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
@@ -50,7 +54,8 @@ import kotlinx.coroutines.delay
  * Live workout mode (#238) — the in-exercise screen: a big live heart rate, the current HR zone,
  * elapsed time, and live effort building, all from the SAME live feed and scorers the rest of the
  * app uses (no invented numbers). Shown full-screen while a manual workout is active, entered from
- * the Start-workout control. End stops the workout and dismisses.
+ * the Start-workout control. End stops the workout and dismisses. Back or the minimise chevron only HIDES
+ * the view: the workout keeps recording, and AppRoot's floating pill reopens it from any screen.
  *
  * Live HR is the smoothed [AppViewModel.bpm]; the zone is derived from the user's HR-max via the
  * shared [HrZones] model; elapsed time ticks from the workout's start; effort is the running
@@ -136,6 +141,17 @@ fun LiveWorkoutScreen(vm: AppViewModel, onClose: () -> Unit) {
             // hierarchy parity with the iOS live-workout redesign; the elapsed clock moved to its own
             // centered TIME hero below).
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                // Minimise: hide this view and keep recording. Back does the same. The floating pill on
+                // every other screen brings it back; only End or Delete below stop the workout.
+                IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        Icons.Filled.KeyboardArrowDown,
+                        contentDescription = uiString(R.string.workout_view_minimise),
+                        tint = Palette.textPrimary,
+                        modifier = Modifier.size(30.dp),
+                    )
+                }
+                Spacer(Modifier.width(Metrics.space6))
                 Text(
                     w.sport.name, style = NoopType.title1, color = Palette.textPrimary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,

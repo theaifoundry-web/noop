@@ -2643,6 +2643,8 @@
     <string name="workout_action_delete">Delete</string>
     <string name="workout_action_end">End</string>
     <string name="workout_action_recording">Recording workout</string>
+    <string name="workout_view_minimise">Minimise workout</string>
+    <string name="workout_pill_return_to_workout">Return to your %1$s workout</string>
     <string name="workout_action_paused">Paused</string>
     <string name="workout_delete_title">Delete this workout?</string>
     <string name="workout_delete_message">This stops recording and permanently discards the workout.</string>

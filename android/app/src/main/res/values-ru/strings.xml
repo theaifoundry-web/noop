@@ -2449,6 +2449,8 @@
     <string name="workout_action_delete">Удалить</string>
     <string name="workout_action_end">Завершить</string>
     <string name="workout_action_recording">Запись тренировки</string>
+    <string name="workout_view_minimise">Свернуть тренировку</string>
+    <string name="workout_pill_return_to_workout">Вернуться к тренировке: %1$s</string>
     <string name="workout_action_paused">На паузе</string>
     <string name="workout_delete_title">Удалить эту тренировку?</string>
     <string name="workout_delete_message">Это остановит запись и безвозвратно удалит тренировку.</string>

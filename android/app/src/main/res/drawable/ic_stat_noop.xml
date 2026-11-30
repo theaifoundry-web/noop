@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Fork: notification small icon, a bold "N" for NOOP. Android draws small icons as a single-colour
+  alpha mask, so this is solid white on a transparent canvas. Used by the always-on "Connected to your
+  WHOOP" notification and every other NOOP notification, in place of the generic heart.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="#FFFFFFFF">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M5,21V3H9L15,13.5V3H19V21H15L9,10.5V21Z" />
+</vector>

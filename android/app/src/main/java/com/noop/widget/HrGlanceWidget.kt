@@ -136,7 +136,7 @@ private fun HrWidgetContent(snap: WidgetSnapshot, dark: Boolean) {
             // The notification heart, reused. It is authored as a solid alpha mask for exactly this kind
             // of single-colour tinting, so it takes the accent cleanly.
             Image(
-                provider = ImageProvider(R.drawable.ic_stat_heart),
+                provider = ImageProvider(R.drawable.ic_stat_noop),
                 contentDescription = null,
                 modifier = GlanceModifier.width(14.dp).height(14.dp),
                 colorFilter = ColorFilter.tint(ColorProvider(hrAccent(dark))),

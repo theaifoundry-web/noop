@@ -66,7 +66,7 @@ class SmartAlarmReceiver : BroadcastReceiver() {
             "Your wake window has ended. Time to get up."
         }
         return NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_heart)
+            .setSmallIcon(R.drawable.ic_stat_noop)
             .setContentTitle(title)
             .setContentText(body)
             .setContentIntent(fullScreen)

@@ -62,7 +62,7 @@ object HydrationNudgeRunner {
             }
             val open = PendingIntent.getActivity(ctx, 9, com.noop.ui.appLaunchIntent(ctx), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val n = NotificationCompat.Builder(ctx, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_heart)
+                .setSmallIcon(R.drawable.ic_stat_noop)
                 .setContentTitle("Time for water")
                 .setContentText(message)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(message))

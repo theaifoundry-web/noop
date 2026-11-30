@@ -99,7 +99,7 @@ object WindDownScheduler {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             val n = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_heart)
+                .setSmallIcon(R.drawable.ic_stat_noop)
                 .setContentTitle("Time to wind down")
                 .setContentText("A calm hour now helps you hit your wake time well-rested.")
                 .setContentIntent(open)

@@ -63,6 +63,8 @@ object CoachHealthContext {
                     "${c.label} ${if (y >= 0) "+" else "−"}${f1(abs(y))}"
                 })
                 sb.append(".\n")
+                // Fork: name what is not in it, so the coach never explains a factor that was not counted.
+                com.noop.ui.fitnessAgeGapsLine(fa?.missing.orEmpty(), fa?.fromLastSevenDays.orEmpty(), null)?.let { sb.append("Fitness Age gaps: $it\n") }
             }
         }
         extras?.phenoAge?.let { sb.append("BLOOD AGE (PhenoAge): ${it.roundToInt()} from the blood test of ${extras?.bloodTakenAt?.let { t -> day(t) } ?: "?"}, " +

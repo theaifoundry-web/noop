@@ -25,8 +25,15 @@ internal fun contributionYears(c: VitalityEngine.Contribution): Double = c.lnHaz
  * share of the total pull, as a diverging bar (green = makes you younger, amber = older).
  */
 @Composable
-internal fun BodyAgeBreakdownCard(contributions: List<VitalityEngine.Contribution>, extras: BodyExtras.Values?, weekLabel: String? = null) {
-    if (contributions.isEmpty()) return
+internal fun BodyAgeBreakdownCard(
+    contributions: List<VitalityEngine.Contribution>,
+    extras: BodyExtras.Values?,
+    weekLabel: String? = null,
+    // Fork: factors read from the last 7 days because the week was thin, and factors with no reading at all.
+    fromLastSevenDays: List<String> = emptyList(),
+    missing: List<String> = emptyList(),
+) {
+    if (contributions.isEmpty() && missing.isEmpty()) return
     val years = contributions.map { it to contributionYears(it) }
     val totalAbs = years.sumOf { abs(it.second) }.takeIf { it > 1e-9 } ?: 1.0
     val net = years.sumOf { it.second }
@@ -52,6 +59,10 @@ internal fun BodyAgeBreakdownCard(contributions: List<VitalityEngine.Contributio
                 },
                 helpsLabel = "Younger", hurtsLabel = "Older",
             )
+            // Fork: never drop a factor silently. Name what is not counted, and what used the last 7 days.
+            fitnessAgeGapsLine(missing, fromLastSevenDays, weekLabel)?.let {
+                Text(it, style = NoopType.footnote, color = Palette.statusWarning)
+            }
             // Smart-scale upload status (weekly).
             val status = BodyExtras.scaleStatus(extras?.lastScaleAt, now)
             val rag = when (status) { 0 -> Rag.GREEN; 1 -> Rag.AMBER; else -> Rag.RED }
@@ -62,6 +73,16 @@ internal fun BodyAgeBreakdownCard(contributions: List<VitalityEngine.Contributio
                 "A wellness estimate from published risk studies, not a medical age.", style = NoopType.caption, color = Palette.textTertiary)
         }
     }
+}
+
+/** Fork: the missing and last-7-days factors as one plain sentence pair, or null when there are none. */
+internal fun fitnessAgeGapsLine(missing: List<String>, fromLastSevenDays: List<String>, weekLabel: String?): String? {
+    val week = weekLabel?.let { "the week of $it" } ?: "that week"
+    val parts = buildList {
+        if (missing.isNotEmpty()) add("Not counted: ${missing.joinToString(", ")}. There were no readings in $week or the last 7 days.")
+        if (fromLastSevenDays.isNotEmpty()) add("From your last 7 days, because $week had fewer than 3 readings: ${fromLastSevenDays.joinToString(", ")}.")
+    }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" ")
 }
 
 private fun signedYears(y: Double): String {

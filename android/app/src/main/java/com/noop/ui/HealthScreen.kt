@@ -816,7 +816,7 @@ internal fun VitalitySection(vm: AppViewModel, days: List<DailyMetric>, profile:
             BodyAgeBreakdownCard(contributions = contributions, extras = s?.extras, weekLabel = s?.weekEnd?.let { e ->
                 val f = java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.US)
                 "${com.noop.analytics.FitnessAgeWeek.weekStart(e).format(f)} to ${e.format(f)}"
-            })
+            }, fromLastSevenDays = s?.fromLastSevenDays.orEmpty(), missing = s?.missing.orEmpty())
         }
     } else {
         NoopCard(padding = 16.dp) {
@@ -1916,7 +1916,7 @@ private fun FitnessAgeDetailScreen(vm: AppViewModel) {
     val skyBehindCards = remember { NoopPrefs.skyBehindCards(context) }
     ScreenScaffold(
         title = "Fitness Age",
-        subtitle = "One number from your heart, sleep, activity, body composition and blood test.",
+        subtitle = "One number from your heart, sleep, activity and body composition.",
         topBackground = screenBackdropSlot(showDayCycleBackground, skyBehindCards),
         fullBleedBackground = screenBackdropFullBleed(showDayCycleBackground, skyBehindCards),
     ) {

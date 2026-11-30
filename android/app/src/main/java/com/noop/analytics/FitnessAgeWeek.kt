@@ -41,6 +41,89 @@ object FitnessAgeWeek {
         return if (n % 2 == 1) s[n / 2] else (s[n / 2 - 1] + s[n / 2]) / 2.0
     }
 
+    /** Fewer readings than this in the week and a factor falls back to the last 7 days. */
+    const val MIN_WEEK_READINGS = 3
+
+    /** The days of [days] in the 7 days ending [today], oldest first. */
+    fun lastSevenDays(days: List<DailyMetric>, today: LocalDate): List<DailyMetric> {
+        val from = today.minusDays(6).toString(); val to = today.toString()
+        return days.filter { it.day in from..to }.sortedBy { it.day }
+    }
+
+    /**
+     * What one Fitness Age is built from: the inputs, the factors that used the last 7 days because the
+     * week had fewer than [MIN_WEEK_READINGS] readings, and the factors with no reading in either, which
+     * the screen names instead of leaving out silently.
+     */
+    data class Built(
+        val inputs: VitalityEngine.Inputs,
+        val fromLastSevenDays: List<String>,
+        val missing: List<String>,
+    )
+
+    /** Which days a factor is read from: the week when it has enough readings, else the last 7 days. */
+    private fun pick(week: List<DailyMetric>, recent: List<DailyMetric>, has: (DailyMetric) -> Boolean): Pair<List<DailyMetric>, Boolean>? {
+        val w = week.count(has)
+        if (w >= MIN_WEEK_READINGS) return week to false
+        if (recent.count(has) > w) return recent to true
+        if (w > 0) return week to false
+        return null
+    }
+
+    /**
+     * The Fitness Age inputs for the week ending [end], each factor from the week or, when the week is thin,
+     * from [recent] (the last 7 days). [vo2For] estimates cardio fitness from the days the resting heart
+     * rate came from. [regularityByDay] is the Sleep score's regularity by day.
+     */
+    fun build(
+        week: List<DailyMetric>,
+        recent: List<DailyMetric>,
+        end: LocalDate,
+        recentEnd: LocalDate,
+        age: Double,
+        sex: String,
+        bmi: Double?,
+        vo2For: (List<DailyMetric>) -> Double?,
+        regularityByDay: Map<String, Double>,
+        extras: BodyExtras.Values?,
+    ): Built {
+        val fallback = ArrayList<String>(); val missing = ArrayList<String>()
+        fun <T> factor(label: String, has: (DailyMetric) -> Boolean, read: (List<DailyMetric>) -> T?): T? {
+            val p = pick(week, recent, has)
+            if (p == null) { missing.add(label); return null }
+            if (p.second) fallback.add(label)
+            return read(p.first.filter(has))
+        }
+        val rhrDays = pick(week, recent) { it.restingHr != null }
+        val rhr = factor("Resting heart rate", { it.restingHr != null }) { d -> median(d.map { it.restingHr!!.toDouble() }) }
+        val vo2 = rhrDays?.let { vo2For(it.first) }
+        if (vo2 == null) missing.add("Cardio fitness") else if (rhrDays.second) fallback.add("Cardio fitness")
+        val sleep = factor("Sleep duration", { (it.totalSleepMin ?: 0.0) > 0 }) { d -> d.map { it.totalSleepMin!! / 60.0 }.average() }
+        val hrv = factor("Heart-rate variability", { it.avgHrv != null }) { d -> median(d.map { it.avgHrv!! }) }
+        val steps = factor("Daily steps", { it.steps != null }) { d -> d.map { it.steps!!.toDouble() }.average() }
+        var regularity = regularityAt(regularityByDay, end)
+        if (regularity == null) {
+            val from = recentEnd.minusDays(6).toString(); val to = recentEnd.toString()
+            regularity = regularityByDay.filterKeys { it in from..to }.maxByOrNull { it.key }?.value
+            if (regularity == null) missing.add("Sleep regularity") else fallback.add("Sleep regularity")
+        }
+        val inputs = VitalityEngine.Inputs(
+            chronoAge = age,
+            restingHR = rhr,
+            sleepHours = sleep,
+            sleepRegularity = regularity,
+            rmssd = hrv,
+            rmssdNorm = VitalityEngine.rmssdNorm(age),
+            steps = steps,
+            bmi = bmi,
+            restingHRIsSleeping = true,
+            vo2max = vo2,
+            expectedVO2max = FitnessAgeEngine.expectedVO2max(age, sex),
+            extras = extras,
+        )
+        return Built(inputs, fallback, missing)
+    }
+
     /** The Fitness Age inputs for one week. [week] is [daysIn] for that week. */
     fun inputs(
         week: List<DailyMetric>,

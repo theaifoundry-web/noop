@@ -2204,15 +2204,16 @@ object IntelligenceEngine {
         // Regularity is the Sleep score's own bed/wake-time measure; the blood test is not part of it.
         val vToday = java.time.LocalDate.ofEpochDay(Math.floorDiv(nowLocalMidnight + tzOffsetSeconds, SECONDS_PER_DAY))
         val vEnd = FitnessAgeWeek.weekEnd(vToday)
-        val vWeek = FitnessAgeWeek.daysIn(faGateByDay.values.toList(), vEnd)
-        val vRegularity = FitnessAgeWeek.regularityAt(
-            vWeek.mapNotNull { d -> RestInputs.get(d.day)?.consistency?.let { d.day to it } }.toMap(), vEnd)
+        // Fork: a factor with fewer than 3 readings that week uses the last 7 days (FitnessAgeWeek.build).
+        val vDays = faGateByDay.values.toList()
         val vEndSec = (vEnd.plusDays(1).toEpochDay() * SECONDS_PER_DAY) - tzOffsetSeconds - 1
-        val vInputs = FitnessAgeWeek.inputs(
-            week = vWeek, age = profile.age, sex = profile.sex,
+        val vInputs = FitnessAgeWeek.build(
+            week = FitnessAgeWeek.daysIn(vDays, vEnd), recent = FitnessAgeWeek.lastSevenDays(vDays, vToday),
+            end = vEnd, recentEnd = vToday, age = profile.age, sex = profile.sex,
             bmi = VitalityEngine.bmiOrNull(profile.weightKg, profile.heightCm),
-            vo2max = weeklyVo2max(vWeek, profile), regularity = vRegularity,
-            extras = BodyExtrasLoader.load(repo, vEndSec, profile.heightCm, profile.sex, profile.age))
+            vo2For = { d -> weeklyVo2max(d, profile) },
+            regularityByDay = vDays.mapNotNull { d -> RestInputs.get(d.day)?.consistency?.let { d.day to it } }.toMap(),
+            extras = BodyExtrasLoader.load(repo, vEndSec, profile.heightCm, profile.sex, profile.age)).inputs
         VitalityEngine.compute(vInputs)?.let { vRes ->
             val satKey = vEnd.toString()
             repo.upsertMetricSeries(listOf(

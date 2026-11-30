@@ -16,7 +16,9 @@ import kotlinx.coroutines.withContext
 /**
  * Fork: ONE Fitness Age for the whole app: the mortality-hazard Body Age (VitalityEngine) for the last
  * complete week (see [FitnessAgeWeek]), so Today, Health, the coach and the stored weekly value always show
- * the same number, and it changes once a week rather than every morning. Inputs are the week's band data,
+ * the same number, and it changes once a week rather than every morning. Inputs are the week's band data
+ * (a factor with fewer than three readings that week uses the last 7 days, and one with none is named as
+ * missing),
  * the profile, the smart-scale report as of the week's end, and the Sleep score's own regularity. The
  * blood test is not part of it.
  */
@@ -29,6 +31,10 @@ internal object FitnessAgeLive {
         val expectedVo2max: Double?,
         /** The Saturday that ends the week this Fitness Age is for. */
         val weekEnd: LocalDate,
+        /** Factors read from the last 7 days because that week had too few readings. */
+        val fromLastSevenDays: List<String> = emptyList(),
+        /** Factors with no reading in that week or the last 7 days, named on screen rather than dropped. */
+        val missing: List<String> = emptyList(),
     )
 
     suspend fun load(vm: AppViewModel, days: List<DailyMetric>, profile: ProfileStore): State =
@@ -37,24 +43,24 @@ internal object FitnessAgeLive {
     suspend fun load(repo: WhoopRepository, activeStrapId: String, days: List<DailyMetric>, profile: ProfileStore): State =
         withContext(Dispatchers.Default) {
             val zone = ZoneId.systemDefault()
-            val end = FitnessAgeWeek.weekEnd(LocalDate.now(zone))
+            val today = LocalDate.now(zone)
+            val end = FitnessAgeWeek.weekEnd(today)
             val endSec = end.plusDays(1).atStartOfDay(zone).toEpochSecond() - 1
             val age = profile.age.toDouble()
             val extras = runCatching { BodyExtrasLoader.load(repo, endSec, profile.heightCm, profile.sex, age) }.getOrNull()
-            val regularity = runCatching {
-                FitnessAgeWeek.regularityAt(
-                    repo.metricSeriesComputedUnion(activeStrapId, RestInputs.KEY_CONSISTENCY,
-                        FitnessAgeWeek.weekStart(end).toString(), end.toString()).associate { it.day to it.value },
-                    end,
-                )
-            }.getOrNull()
-            val week = FitnessAgeWeek.daysIn(days, end)
-            val inp = FitnessAgeWeek.inputs(
-                week = week, age = age, sex = profile.sex,
+            val regularityByDay = runCatching {
+                repo.metricSeriesComputedUnion(activeStrapId, RestInputs.KEY_CONSISTENCY,
+                    FitnessAgeWeek.weekStart(end).toString(), today.toString()).associate { it.day to it.value }
+            }.getOrDefault(emptyMap())
+            val built = FitnessAgeWeek.build(
+                week = FitnessAgeWeek.daysIn(days, end),
+                recent = FitnessAgeWeek.lastSevenDays(days, today),
+                end = end, recentEnd = today, age = age, sex = profile.sex,
                 bmi = VitalityEngine.bmiOrNull(profile.weightKg, profile.heightCm),
-                vo2max = runCatching { IntelligenceEngine.weeklyVo2max(week, profile.toUserProfile()) }.getOrNull(),
-                regularity = regularity, extras = extras,
+                vo2For = { d -> runCatching { IntelligenceEngine.weeklyVo2max(d, profile.toUserProfile()) }.getOrNull() },
+                regularityByDay = regularityByDay, extras = extras,
             )
+            val inp = built.inputs
             State(
                 result = if (profile.age > 0) VitalityEngine.compute(inp) else null,
                 contributions = VitalityEngine.contributions(inp),
@@ -62,6 +68,8 @@ internal object FitnessAgeLive {
                 vo2max = inp.vo2max,
                 expectedVo2max = inp.expectedVO2max,
                 weekEnd = end,
+                fromLastSevenDays = built.fromLastSevenDays,
+                missing = built.missing,
             )
         }
 }

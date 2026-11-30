@@ -1577,6 +1577,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Hide the live-workout view. The workout itself keeps recording; only End or Delete stop it. */
     fun hideWorkoutView() { _workoutViewShown.value = false }
 
+    /** The live-workout zone goal ("30 min of Zone 2"), or null when none is set. Persisted, so a routine
+     *  session is set once. Progress is resolved by [WorkoutZoneGoal] for both the screen and the buzz. */
+    private val _zoneGoal = MutableStateFlow(WorkoutZoneGoalPrefs.load(appContext))
+    val zoneGoal: StateFlow<ZoneGoal?> = _zoneGoal.asStateFlow()
+
+    /** Marks the (workout, goal) pair whose goal is already met, so the wrist buzzes once on the
+     *  crossing and never again for the same goal in the same workout. */
+    private var zoneGoalReachedKey: String? = null
+
+    private fun zoneGoalKey(w: ActiveWorkout, g: ZoneGoal) = "${w.startMs}:${g.zone}:${g.minutes}"
+
+    /** Set or clear the zone goal. A goal that is ALREADY met when set does not buzz: the user is looking
+     *  at the screen that says so. */
+    fun setZoneGoal(goal: ZoneGoal?) {
+        _zoneGoal.value = goal
+        WorkoutZoneGoalPrefs.save(appContext, goal)
+        val w = _activeWorkout.value
+        if (goal != null && w != null) {
+            val time = WorkoutZoneGoal.timeInZone(w.samples, profileStore.hrZoneSet)
+            if (WorkoutZoneGoal.progress(time, goal).reached) zoneGoalReachedKey = zoneGoalKey(w, goal)
+        }
+    }
+
+    /** Double-buzz the strap the moment the active workout crosses its zone goal. Gated by the same
+     *  workout haptics toggle as the start/end buzzes. */
+    private fun checkZoneGoal(w: ActiveWorkout) {
+        // Safe call for the same construction-order race [captureWorkoutSample] documents.
+        @Suppress("UNNECESSARY_SAFE_CALL")
+        val goal = _zoneGoal?.value ?: return
+        val key = zoneGoalKey(w, goal)
+        if (zoneGoalReachedKey == key) return
+        val time = WorkoutZoneGoal.timeInZone(w.samples, profileStore.hrZoneSet)
+        if (WorkoutZoneGoal.progress(time, goal).reached) {
+            zoneGoalReachedKey = key
+            buzz(2, HapticPrefs.WORKOUT)
+        }
+    }
+
     /** True while the active workout holds its own claim on the realtime HR stream. Every live-HR screen
      *  releases its claim when it leaves composition, so without this one, closing the workout view and
      *  browsing Today or Sleep stopped the stream and the workout silently stopped collecting heart rate.
@@ -1912,6 +1950,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _activeWorkout.value = updated
         // Re-snapshot the durable non-GPS session so a process kill keeps the latest accumulated HR (#529).
         persistNonGpsWorkout(updated)
+        checkZoneGoal(updated)
     }
 
     // MARK: - Workouts screen (load + manual edit · relabel · dismiss · delete) (#107)

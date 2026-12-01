@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fork: "Slept worse than this?" card on the Sleep tab (SleepWakeReportCard). -->
+<resources>
+    <string name="swr_title">Slept worse than this?</string>
+    <string name="swr_hint">Lying awake but still barely moves the band, so quiet time awake can be counted as sleep. Tell NOOP and it re-checks this night.</string>
+    <string name="swr_rough_title">I slept badly</string>
+    <string name="swr_rough_detail">Re-check the night using heart rate, so still but awake stretches can count as awake.</string>
+    <string name="swr_add_awake">Add awake time</string>
+    <string name="swr_awake_row">Awake %1$s to %2$s</string>
+    <string name="swr_remove">Remove</string>
+    <string name="swr_saving">Re-scoring this night…</string>
+    <string name="swr_awake_from">Awake from</string>
+    <string name="swr_awake_until">Awake until</string>
+</resources>

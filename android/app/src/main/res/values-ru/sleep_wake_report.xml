@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fork: "Slept worse than this?" card on the Sleep tab (SleepWakeReportCard). -->
+<resources>
+    <string name="swr_title">Спали хуже, чем здесь показано?</string>
+    <string name="swr_hint">Если лежать без сна, но неподвижно, браслет почти не двигается, и спокойное бодрствование может засчитываться как сон. Сообщите NOOP, и эта ночь будет перепроверена.</string>
+    <string name="swr_rough_title">Я плохо спал</string>
+    <string name="swr_rough_detail">Перепроверить ночь по пульсу, чтобы неподвижные, но бодрые отрезки считались бодрствованием.</string>
+    <string name="swr_add_awake">Добавить время без сна</string>
+    <string name="swr_awake_row">Не спал с %1$s до %2$s</string>
+    <string name="swr_remove">Удалить</string>
+    <string name="swr_saving">Пересчёт этой ночи…</string>
+    <string name="swr_awake_from">Не спал с</string>
+    <string name="swr_awake_until">Не спал до</string>
+</resources>

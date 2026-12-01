@@ -92,6 +92,12 @@ object SleepStagerV2 {
         val hrC = clipSorted(hr.sortedBy { it.ts }, start - PAD_LO, end + PAD_HI) { it.ts }
         val rrC = clipSorted(rr.sortedBy { it.ts }, start - PAD_LO, end + PAD_HI) { it.ts }
 
+        // Fork: a night the wearer reported ([SleepWakeReports]) stages fresh, never from the memo: the
+        // memo key knows nothing of the report, and reports are rare enough that the recompute is free.
+        SleepWakeReports.forWindow(start, end)?.let { report ->
+            val segs = stageSessionUncached(start, end, gravC, hrC, rrC, resp, wakeSensitive = report.rough)
+            return SleepWakeReports.paintAwake(segs, report.awake)
+        }
         val key = StagerCache.fingerprint(StagerCache.Version.V2, start, end, gravC, hrC, rrC)
         StagerCache.get(key)?.let { return StagerCache.copyOf(it) }
         val segments = stageSessionUncached(start, end, gravC, hrC, rrC, resp)
@@ -130,6 +136,8 @@ object SleepStagerV2 {
     private fun stageSessionUncached(
         start: Long, end: Long, grav: List<GravitySample>,
         hr: List<HrSample>, rr: List<RrInterval>, resp: List<RespSample>,
+        // Fork: true only for a night the wearer reported as rough ([SleepWakeReports]); see [stageEpochs].
+        wakeSensitive: Boolean = false,
     ): List<StageSegment> {
         // Sort defensively so the windowed features behave regardless of caller ordering.
         val gravS = grav.sortedBy { it.ts }
@@ -138,7 +146,7 @@ object SleepStagerV2 {
 
         val feats = features(start, end, gravS, hrS, rrS)
         if (feats.isEmpty()) return listOf(StageSegment(start = start, end = end, stage = "light"))
-        val labels = stageEpochs(feats)
+        val labels = stageEpochs(feats, wakeSensitive)
 
         // Tile [start, end] with one segment per staged epoch. The first segment back-fills [start, firstEpoch)
         // and the last extends to `end`. "awake" is renamed to the canonical "wake" used by V1 / StageSegment.
@@ -180,6 +188,24 @@ object SleepStagerV2 {
     private const val jerkFloorMoveMult = 38.0  // a per-second jerk counts as "moving" above floor × this
     private const val jerkFloorGateMult = 55.0  // wake-boost when an epoch's peak jerk exceeds floor × this
     private const val motionGateBoost = 2.0
+
+    /**
+     * Fork: wake-sensitive staging for a night the wearer reported as rough ([SleepWakeReports.Report.rough]).
+     * Never used otherwise, so every unreported night stages byte-identically. Three changes, each the
+     * smallest that lets the evidence already in the night speak:
+     *   - the motion-quiescent clamp (#462) is lifted, so a raised heart rate with a still wrist can vote
+     *     awake (the wearer has told us it was not a supplement or a hot room);
+     *   - the awake prior doubles from 10 % to 20 % of the night (a poor night's wake after onset is commonly
+     *     20 % or more, against about 5-10 % for a good one);
+     *   - the jerk gate drops from 55x to 35x the night's quiet floor, so turning over counts, and heart-rate
+     *     LEVEL weighs as much as heart-rate variability in the awake emission (0.8, from 0.4), which is the
+     *     feature that separates quiet wake from REM.
+     * A priori, like every coefficient here, and checked on synthetic nights only (a calm night stays calm;
+     * a still, raised-HR stretch turns to wake). Not PSG-validated.
+     */
+    internal const val roughAwakePrior = 0.20
+    internal const val roughJerkGateMult = 35.0
+    internal const val roughAwakeHrWeight = 0.8
 
     /**
      * Motion-corroborated wake (elevated-but-flat-HR nights, #462). An epoch is MOTION-QUIESCENT when it shows
@@ -589,8 +615,13 @@ object SleepStagerV2 {
      *  extra cost is one Viterbi over an already-built lattice, not a second featurisation, and
      *  [stageSession] memoizes the whole thing anyway. When no sustained run exists the origin falls back to
      *  the window start, which is exactly the origin the shipped `c`-based guard used. */
-    private fun stageEpochs(feats: List<Epoch>): List<String> {
+    private fun stageEpochs(feats: List<Epoch>, wakeSensitive: Boolean = false): List<String> {
         if (feats.isEmpty()) return emptyList()
+        // Fork: wake-sensitive mode, used only for a night the wearer reported as rough. The wearer's
+        // report settles what the data cannot: whether a still wrist with a raised heart rate was awake.
+        val awakePrior = if (wakeSensitive) ln(roughAwakePrior) else baseLogPrior["awake"]!!
+        val gateMult = if (wakeSensitive) roughJerkGateMult else jerkFloorGateMult
+        val awakeHrWeight = if (wakeSensitive) roughAwakeHrWeight else 0.4
 
         // Per-night z-score over the present values (population std; 0 std → 1 so a flat channel is neutral).
         fun zfun(vals: List<Double?>): (Double?) -> Double {
@@ -626,17 +657,17 @@ object SleepStagerV2 {
             // keeping only its wake-SUPPRESSING (pro-sleep) half. Non-quiescent epochs are unchanged and use
             // the same cardiac coefficients verbatim, so a night with any motion stages byte-identical; the
             // correction only ever holds a still, elevated-HR epoch. Mirrors Swift `awakeCardiac`.
-            val awakeCardiac0 = 0.8 * zhvv + 0.4 * zhrv
-            val awakeCardiac = if (motionQuiescent(f)) minOf(0.0, awakeCardiac0) else awakeCardiac0
+            val awakeCardiac0 = 0.8 * zhvv + awakeHrWeight * zhrv
+            val awakeCardiac = if (!wakeSensitive && motionQuiescent(f)) minOf(0.0, awakeCardiac0) else awakeCardiac0
             val em = HashMap<String, Double>()
             em["deep"] = -1.1 * zhvv - 0.5 * zmvv - gate + baseLogPrior["deep"]!!
             em["rem"] = 0.6 * zhvv - 0.6 * zmvv + 0.4 * zhrv + baseLogPrior["rem"]!!
             em["light"] = baseLogPrior["light"]!!
-            em["awake"] = 1.0 * zmvv + awakeCardiac + baseLogPrior["awake"]!!
+            em["awake"] = 1.0 * zmvv + awakeCardiac + awakePrior
             // Guard DISABLED here (infinity ⇒ [remLatencyGuard] = 0); pass 2 below adds it once onset is known.
             val pr = cyclePrior(f.clock, Double.POSITIVE_INFINITY)
             for (s in stageNames) em[s] = em[s]!! + pr[s]!!
-            if (f.jerkMax > f.jerkScale * jerkFloorGateMult) em["awake"] = em["awake"]!! + motionGateBoost
+            if (f.jerkMax > f.jerkScale * gateMult) em["awake"] = em["awake"]!! + motionGateBoost
             f.respReg?.let { rg -> val z = zrg(rg); em["deep"] = em["deep"]!! + respWeight * z; em["rem"] = em["rem"]!! - respWeight * z }
             seq.add(em)
         }

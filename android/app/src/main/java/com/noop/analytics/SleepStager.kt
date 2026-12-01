@@ -1448,6 +1448,8 @@ object SleepStager {
         val grav: Long, val hr: Long, val rr: Long, val resp: Long,
         val tz: Long, val wristOff: Long, val band: Long, val v2: Boolean,
         val sleepHRBaseline: Double?,
+        // Fork: the wearer's night reports re-stage a night, so a report change must re-key (see SleepWakeReports).
+        val wakeReports: Long = SleepWakeReports.version,
     )
 
     /** Bound ≈ the distinct days of a scoring window (matches the Swift detectSleepCache capacity, 40).

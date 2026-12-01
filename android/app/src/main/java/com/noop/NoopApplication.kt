@@ -52,6 +52,8 @@ class NoopApplication : Application() {
         com.noop.ui.NoopPrefs.migrateContinuousHrvOvernightDefault(this)
         // Fork: nights whose HRV the wearer left out of Charge, read before any analysis can run.
         com.noop.ui.ChargeHrvExclusionStore.load(this)
+        // Fork: nights the wearer said they slept worse than shown, read before any analysis can run.
+        com.noop.ui.SleepWakeReportStore.load(this)
         // #2185: a stress widget placed by an older version fired its `onEnabled` long before the
         // scheduler existed, so the receiver hook alone would never reach it. Enqueued with KEEP, so
         // this is a no-op once a schedule exists, and the worker retires itself when no widget is

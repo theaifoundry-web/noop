@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fork: "Slept worse than this?" card on the Sleep tab (SleepWakeReportCard). -->
+<resources>
+    <string name="swr_title">¿Dormiste peor que esto?</string>
+    <string name="swr_hint">Estar despierto pero quieto apenas mueve la banda, así que el tiempo despierto en calma puede contarse como sueño. Díselo a NOOP y revisará esta noche.</string>
+    <string name="swr_rough_title">Dormí mal</string>
+    <string name="swr_rough_detail">Revisar la noche con la frecuencia cardiaca, para que los ratos quieto pero despierto cuenten como despierto.</string>
+    <string name="swr_add_awake">Añadir tiempo despierto</string>
+    <string name="swr_awake_row">Despierto de %1$s a %2$s</string>
+    <string name="swr_remove">Quitar</string>
+    <string name="swr_saving">Recalculando esta noche…</string>
+    <string name="swr_awake_from">Despierto desde</string>
+    <string name="swr_awake_until">Despierto hasta</string>
+</resources>

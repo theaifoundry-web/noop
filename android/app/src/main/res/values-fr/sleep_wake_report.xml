@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fork: "Slept worse than this?" card on the Sleep tab (SleepWakeReportCard). -->
+<resources>
+    <string name="swr_title">Moins bien dormi que ça ?</string>
+    <string name="swr_hint">Rester éveillé sans bouger fait à peine bouger le bracelet, donc un éveil calme peut être compté comme du sommeil. Dites-le à NOOP et il revérifie cette nuit.</string>
+    <string name="swr_rough_title">J’ai mal dormi</string>
+    <string name="swr_rough_detail">Revérifier la nuit avec la fréquence cardiaque, pour que les moments immobiles mais éveillés comptent comme éveil.</string>
+    <string name="swr_add_awake">Ajouter un temps d’éveil</string>
+    <string name="swr_awake_row">Éveillé de %1$s à %2$s</string>
+    <string name="swr_remove">Retirer</string>
+    <string name="swr_saving">Recalcul de cette nuit…</string>
+    <string name="swr_awake_from">Éveillé depuis</string>
+    <string name="swr_awake_until">Éveillé jusqu’à</string>
+</resources>

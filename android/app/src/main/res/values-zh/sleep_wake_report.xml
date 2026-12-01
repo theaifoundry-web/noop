@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fork: "Slept worse than this?" card on the Sleep tab (SleepWakeReportCard). -->
+<resources>
+    <string name="swr_title">睡得比这里显示的更差？</string>
+    <string name="swr_hint">醒着但静止不动时，手环几乎不动，所以安静的清醒时间可能被算作睡眠。告诉 NOOP，它会重新检查这一晚。</string>
+    <string name="swr_rough_title">我睡得不好</string>
+    <string name="swr_rough_detail">用心率重新检查这一晚，让静止但清醒的时段可以算作清醒。</string>
+    <string name="swr_add_awake">添加清醒时间</string>
+    <string name="swr_awake_row">%1$s 至 %2$s 清醒</string>
+    <string name="swr_remove">移除</string>
+    <string name="swr_saving">正在重新计算这一晚…</string>
+    <string name="swr_awake_from">清醒开始</string>
+    <string name="swr_awake_until">清醒结束</string>
+</resources>

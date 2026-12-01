@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fork: "Slept worse than this?" card on the Sleep tab (SleepWakeReportCard). -->
+<resources>
+    <string name="swr_title">Schlechter geschlafen als hier?</string>
+    <string name="swr_hint">Wer wach, aber still liegt, bewegt das Band kaum, daher kann ruhige Wachzeit als Schlaf zählen. Sag es NOOP, dann wird diese Nacht neu geprüft.</string>
+    <string name="swr_rough_title">Ich habe schlecht geschlafen</string>
+    <string name="swr_rough_detail">Die Nacht anhand der Herzfrequenz neu prüfen, damit stille, aber wache Phasen als wach zählen können.</string>
+    <string name="swr_add_awake">Wachzeit hinzufügen</string>
+    <string name="swr_awake_row">Wach %1$s bis %2$s</string>
+    <string name="swr_remove">Entfernen</string>
+    <string name="swr_saving">Diese Nacht wird neu bewertet…</string>
+    <string name="swr_awake_from">Wach ab</string>
+    <string name="swr_awake_until">Wach bis</string>
+</resources>

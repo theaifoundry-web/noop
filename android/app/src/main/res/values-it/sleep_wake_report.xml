@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fork: "Slept worse than this?" card on the Sleep tab (SleepWakeReportCard). -->
+<resources>
+    <string name="swr_title">Hai dormito peggio di così?</string>
+    <string name="swr_hint">Stare svegli ma fermi muove appena la fascia, quindi il tempo da svegli in quiete può essere contato come sonno. Dillo a NOOP e ricontrollerà questa notte.</string>
+    <string name="swr_rough_title">Ho dormito male</string>
+    <string name="swr_rough_detail">Ricontrolla la notte con la frequenza cardiaca, così i tratti fermi ma svegli possono contare come veglia.</string>
+    <string name="swr_add_awake">Aggiungi tempo sveglio</string>
+    <string name="swr_awake_row">Sveglio dalle %1$s alle %2$s</string>
+    <string name="swr_remove">Rimuovi</string>
+    <string name="swr_saving">Ricalcolo di questa notte…</string>
+    <string name="swr_awake_from">Sveglio dalle</string>
+    <string name="swr_awake_until">Sveglio fino alle</string>
+</resources>

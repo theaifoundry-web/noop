@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fork: "Slept worse than this?" card on the Sleep tab (SleepWakeReportCard). -->
+<resources>
+    <string name="swr_title">Dormiu pior do que isto?</string>
+    <string name="swr_hint">Estar acordado mas quieto mal mexe a banda, por isso o tempo acordado em calma pode contar como sono. Diga ao NOOP e ele volta a verificar esta noite.</string>
+    <string name="swr_rough_title">Dormi mal</string>
+    <string name="swr_rough_detail">Voltar a verificar a noite com a frequência cardíaca, para que períodos quietos mas acordados contem como acordado.</string>
+    <string name="swr_add_awake">Adicionar tempo acordado</string>
+    <string name="swr_awake_row">Acordado das %1$s às %2$s</string>
+    <string name="swr_remove">Remover</string>
+    <string name="swr_saving">A recalcular esta noite…</string>
+    <string name="swr_awake_from">Acordado desde</string>
+    <string name="swr_awake_until">Acordado até</string>
+</resources>

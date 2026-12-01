@@ -1929,6 +1929,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         rescoreAfterEdit()
     }
 
+    /** Fork: save the wearer's report for one night ("I slept badly" / "I was awake from … to …", see
+     *  [com.noop.analytics.SleepWakeReports]), then re-score so the night is staged again with it and
+     *  efficiency, the stage split, the sleep score and Charge all follow. A null report clears it. */
+    suspend fun setSleepWakeReport(nightStart: Long, nightEnd: Long, report: com.noop.analytics.SleepWakeReports.Report?) {
+        SleepWakeReportStore.put(appContext, nightStart, nightEnd, report)
+        rescoreAfterEdit()
+    }
+
     /** Delete one sleep session, then re-score the affected day immediately so the dashboard aggregates
      *  recompute as if the misread night were never recorded — matching Swift SleepView's analyzeRecent()
      *  after deleteSleepSession. Swallows persist failures — the Sleep screen already removed it

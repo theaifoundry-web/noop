@@ -3036,6 +3036,22 @@ object IntelligenceEngine {
      *  silence this diagnostic exists to remove. Out here for the bytecode ratchet, and it replaces the
      *  inline branch that used to sit in the scoring method rather than adding to it. */
     private fun dropDayCacheIfConfigChanged(configSig: String) {
+        // Fork: a changed night report ([SleepWakeReports]) re-stages that night, so the cached scans of the
+        // days around it are stale; every other day keeps its reuse. Kept apart from the config signature so
+        // [changedConfigField]'s field list stays exact.
+        SleepWakeReports.drainChanges()?.let { changes ->
+            if (changes.all) {
+                dayScanCache = HashMap()
+            } else {
+                val tz = java.util.TimeZone.getDefault()
+                for (night in changes.nights) {
+                    SleepWakeReports.daysTouched(night) { t ->
+                        AnalyticsEngine.dayString(t, (tz.getOffset(t * 1000L) / 1000).toLong())
+                    }.forEach { dayScanCache.remove(it) }
+                }
+            }
+            dayCacheMissBy["wakeReportChanged"] = 1
+        }
         if (configSig == dayScanCacheConfigSig) return
         val moved = changedConfigField(dayScanCacheConfigSig, configSig)
         dayScanCache = HashMap()

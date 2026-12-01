@@ -897,6 +897,25 @@ fun SleepScreen(
                     }
                 },
                 onPickNightDate = onPickNightDate,
+                onWakeReport = { nightStart, nightEnd, report, done ->
+                    // Fork: persist the report, re-score, then reload `sleeps` so the re-staged night shows
+                    // without waiting for a sync. Same reload as the manual-nap path below.
+                    scope.launch {
+                        vm.setSleepWakeReport(nightStart, nightEnd, report)
+                        sleeps = runCatching {
+                            val now = System.currentTimeMillis() / 1000L
+                            val importedSessions = vm.repo.sleepSessionsUnion(vm.activeStrapId, 0L, now)
+                            val computed = vm.repo.computedSleepSessionsUnion(vm.activeStrapId, 0L, now)
+                            fun localEndDay(ts: Long): String {
+                                val offsetSec = (java.util.TimeZone.getDefault().getOffset(ts * 1000) / 1000).toLong()
+                                return AnalyticsEngine.dayString(ts, offsetSec)
+                            }
+                            WhoopRepository.mergeSleepRichness(importedSessions, computed) { localEndDay(it.endTs) }
+                                .sortedBy { it.effectiveStartTs }
+                        }.getOrDefault(sleeps)
+                        done()
+                    }
+                },
                 napBlocks = night?.napBlocks ?: emptyList(),
                 habitualMidsleepSec = habitualMidsleep,
                 motionEpochs = night?.groupMotion ?: emptyList(),
@@ -1380,6 +1399,9 @@ private fun Hero(
     // to the session window below, byte-identical to before.
     windowOnsetTs: Long? = null,
     windowWakeTs: Long? = null,
+    // Fork: save the wearer's "slept worse than this?" report for the shown night and re-score; the
+    // trailing callback runs when the re-score is done. No-op default keeps other callers unchanged.
+    onWakeReport: (Long, Long, com.noop.analytics.SleepWakeReports.Report?, () -> Unit) -> Unit = { _, _, _, done -> done() },
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
         NightNavHeader(nightOffset, nightLabel, lastIndex, clock, onNavigate, session,
@@ -1566,6 +1588,16 @@ private fun Hero(
             )
             if (stageCoverage != null && stageCoverage < HypnogramCoverage.minCoverage) {
                 SleepPartialNote(stageCoverage)
+            }
+            // Fork: "Slept worse than this?" — the wearer's own report re-stages a night the band read
+            // too kindly (see SleepWakeReports). NOOP's own staging only: an Oura night is the ring's, and
+            // an imported night's stages came from its export, so a report could not change either.
+            if (session != null && !activeIsOura && session.deviceId.endsWith("-noop")) {
+                val nightStart = windowOnsetTs ?: session.effectiveStartTs
+                val nightEnd = windowWakeTs ?: session.endTs
+                SleepWakeReportCard(nightStart, nightEnd) { report, done ->
+                    onWakeReport(nightStart, nightEnd, report, done)
+                }
             }
         }
         // Naps card (#508/#518): the day's blocks OTHER than the main night, each editable / deletable

@@ -323,8 +323,8 @@ fun TodayScreen(
     onOpenCoupled: () -> Unit = {},
     /** #1862: open Coach, optionally with a question the Today launcher already collected. */
     onOpenCoach: (String?) -> Unit = {},
-    // The "workout in progress" indicator card routes to Live and re-opens the in-exercise overlay. Defaulted
-    // to a no-op so the call site stays compiling; AppRoot binds it to openActiveWorkout() + nav.navigate(Live).
+    // The "workout in progress" indicator card re-opens the in-exercise view over Today. Defaulted
+    // to a no-op so the call site stays compiling; AppRoot binds it to showWorkoutView(), the app-level live-workout view.
     onOpenActiveWorkout: () -> Unit = {},
     // The liquid header battery ring taps through to Devices (iOS parity: the battery ring → router.openDevices()).
     // Defaulted to fall back to Settings so the call site stays compiling; AppRoot binds it to the Devices route.

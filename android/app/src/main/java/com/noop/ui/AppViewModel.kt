@@ -1578,25 +1578,87 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _lastWorkout = MutableStateFlow<WorkoutRow?>(null)
     val lastWorkout: StateFlow<WorkoutRow?> = _lastWorkout.asStateFlow()
 
-    /** One-shot: the Today "workout in progress" indicator card raises this (via [openActiveWorkout]) so the
-     *  Live screen presents the in-exercise overlay for an ALREADY-RUNNING workout. The overlay normally only
-     *  opens at workout start (StartWorkoutSheet), so this is the single path that re-opens it for a session
-     *  already in flight, the Android analogue of iOS NavRouter.presentActiveWorkout. LiveScreen consumes it
-     *  on appear via [consumeActiveWorkoutRequest]; a normal Live visit never raises it, so it is inert. */
-    private val _presentActiveWorkout = MutableStateFlow(false)
-    val presentActiveWorkout: StateFlow<Boolean> = _presentActiveWorkout.asStateFlow()
+    /** Whether the full-screen live-workout view is up. App-level (not per screen) so the view can be
+     *  closed with Back or minimised, the user can move freely around the app while the session keeps
+     *  recording, and the floating "workout in progress" pill AppRoot draws on every screen can bring it
+     *  straight back without first routing anywhere. AppRoot owns the one Dialog that renders it. */
+    private val _workoutViewShown = MutableStateFlow(false)
+    val workoutViewShown: StateFlow<Boolean> = _workoutViewShown.asStateFlow()
 
-    /** Raise the one-shot so the Live screen opens the in-exercise overlay on its next appearance. AppRoot
-     *  also navigates to the Live destination; together that is one tap from the Today indicator card. */
-    fun openActiveWorkout() { _presentActiveWorkout.value = true }
+    /** Show the live-workout view. Ignored when nothing is recording, so it can never open empty. */
+    fun showWorkoutView() { if (_activeWorkout.value != null) _workoutViewShown.value = true }
 
-    /** Consume the one-shot (called by LiveScreen on appear). Returns true exactly once per raise, and ONLY
-     *  while a workout is actually active, so a stale flag can never open an empty overlay. */
-    fun consumeActiveWorkoutRequest(): Boolean {
-        if (!_presentActiveWorkout.value) return false
-        _presentActiveWorkout.value = false
-        return _activeWorkout.value != null
+    /** Hide the live-workout view. The workout itself keeps recording; only End or Delete stop it. */
+    fun hideWorkoutView() { _workoutViewShown.value = false }
+
+    /** The live-workout zone goal ("30 min of Zone 2"), or null when none is set. Persisted, so a routine
+     *  session is set once. Progress is resolved by [WorkoutZoneGoal] for both the screen and the buzz. */
+    private val _zoneGoal = MutableStateFlow(WorkoutZoneGoalPrefs.load(appContext))
+    val zoneGoal: StateFlow<ZoneGoal?> = _zoneGoal.asStateFlow()
+
+    /** Marks the (workout, goal) pair whose goal is already met, so the wrist buzzes once on the
+     *  crossing and never again for the same goal in the same workout. */
+    private var zoneGoalReachedKey: String? = null
+
+    private fun zoneGoalKey(w: ActiveWorkout, g: ZoneGoal) = "${w.startMs}:${g.zone}:${g.minutes}"
+
+    /** Set or clear the zone goal. A goal that is ALREADY met when set does not buzz: the user is looking
+     *  at the screen that says so. */
+    fun setZoneGoal(goal: ZoneGoal?) {
+        _zoneGoal.value = goal
+        WorkoutZoneGoalPrefs.save(appContext, goal)
+        val w = _activeWorkout.value
+        if (goal != null && w != null) {
+            val time = WorkoutZoneGoal.timeInZone(w.samples, profileStore.hrZoneSet)
+            if (WorkoutZoneGoal.progress(time, goal).reached) zoneGoalReachedKey = zoneGoalKey(w, goal)
+        }
     }
+
+    /** Double-buzz the strap the moment the active workout crosses its zone goal. Gated by the same
+     *  workout haptics toggle as the start/end buzzes. */
+    private fun checkZoneGoal(w: ActiveWorkout) {
+        // Safe call for the same construction-order race [captureWorkoutSample] documents.
+        @Suppress("UNNECESSARY_SAFE_CALL")
+        val goal = _zoneGoal?.value ?: return
+        val key = zoneGoalKey(w, goal)
+        if (zoneGoalReachedKey == key) return
+        val time = WorkoutZoneGoal.timeInZone(w.samples, profileStore.hrZoneSet)
+        if (WorkoutZoneGoal.progress(time, goal).reached) {
+            zoneGoalReachedKey = key
+            buzz(2, HapticPrefs.WORKOUT)
+        }
+    }
+
+    /** True while the active workout holds its own claim on the realtime HR stream. Every live-HR screen
+     *  releases its claim when it leaves composition, so without this one, closing the workout view and
+     *  browsing Today or Sleep stopped the stream and the workout silently stopped collecting heart rate.
+     *  Taken on start / rehydrate and released on End / Delete, exactly once each way. */
+    private var workoutHoldsRealtime = false
+
+    private fun holdRealtimeForWorkout() {
+        if (workoutHoldsRealtime) return
+        workoutHoldsRealtime = true
+        requestRealtimeHr()
+    }
+
+    private fun releaseRealtimeForWorkout() {
+        if (!workoutHoldsRealtime) return
+        workoutHoldsRealtime = false
+        releaseRealtimeHr()
+    }
+
+    /** Keep the process alive while a workout records with the app in the background. The foreground
+     *  service already ran for GPS workouts (#215); a non-GPS workout now gets it too, so leaving the app
+     *  mid-session does not let the OS kill the process and drop heart-rate samples. Torn down by
+     *  [stopWorkoutServiceIfOwned] unless the user opted into the background connection anyway. */
+    private fun startWorkoutService() {
+        WhoopConnectionService.start(appContext)
+    }
+
+    private fun stopWorkoutServiceIfOwned() {
+        if (!NoopPrefs.backgroundConnection(appContext)) WhoopConnectionService.stop(appContext)
+    }
+
 
     /** Durable store for an in-flight NON-GPS workout (#529). The GPS path is already process-durable via
      *  [GpsSession] + the foreground service; a non-GPS session lived only in [_activeWorkout], so an OS
@@ -1645,6 +1707,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // it now (and on every captured sample) so an OS kill mid-session can be rehydrated + ended
             // on relaunch (#529). GPS sessions are already covered by GpsSession's process durability.
             persistNonGpsWorkout(_activeWorkout.value)
+            startWorkoutService()
+        }
+        holdRealtimeForWorkout()
+        nudgeRealtimeUntilHr(startMs)
+    }
+
+    /** Heart rate could take up to half a minute to appear on a new workout: if the strap swallowed the
+     *  first realtime toggle, only the next 30 s keep-alive re-sent it. Re-send it a few times early instead,
+     *  stopping as soon as a sample lands or the workout ends. See [com.noop.ble.WhoopBleClient.nudgeRealtimeIfSilent]. */
+    private fun nudgeRealtimeUntilHr(startMs: Long) {
+        viewModelScope.launch {
+            for (waitMs in longArrayOf(3_000L, 5_000L, 7_000L)) {
+                delay(waitMs)
+                if (_activeWorkout.value?.startMs != startMs || _bpm.value != null) return@launch
+                ble.nudgeRealtimeIfSilent()
+            }
         }
     }
 
@@ -1697,6 +1775,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             pausedAtMs = s.pausedAtMs, pausedDurationMs = s.pausedDurationMs,
         )
         observeGpsSession()
+        // The realtime hold is taken by the init block below [realtimeWanters], not here: this runs from
+        // an EARLIER init block, before that counter's initializer, which would reset the claim to zero.
     }
 
     /**
@@ -1716,6 +1796,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             samples = snap.samples, avgHr = snap.avgHr, peakHr = snap.peakHr, liveStrain = snap.liveStrain,
             pausedAtMs = snap.pausedAtMs, pausedDurationMs = snap.pausedDurationMs,
         )
+        startWorkoutService()
+        // Realtime hold: taken by the init block below [realtimeWanters] (JVM field-init order).
     }
 
     fun toggleWorkoutPause() {
@@ -1736,12 +1818,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun discardWorkout() {
         val w = _activeWorkout.value ?: return
         _activeWorkout.value = null
+        _workoutViewShown.value = false
+        releaseRealtimeForWorkout()
         gpsJob?.cancel(); gpsJob = null
         activeWorkoutStore.clear()
-        if (w.gpsEnabled) {
-            GpsSession.stop()
-            if (!NoopPrefs.backgroundConnection(appContext)) WhoopConnectionService.stop(appContext)
-        }
+        if (w.gpsEnabled) GpsSession.stop()
+        stopWorkoutServiceIfOwned()
         _lastWorkout.value = null
     }
 
@@ -1751,6 +1833,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun endWorkout() {
         val w = _activeWorkout.value ?: return
         _activeWorkout.value = null
+        _workoutViewShown.value = false
+        releaseRealtimeForWorkout()
         gpsJob?.cancel(); gpsJob = null
         // Drop the durable non-GPS snapshot the instant the session ends — whether it saves below or is
         // discarded as too-short — so a relaunch never rehydrates an already-finished session (#529).
@@ -1764,9 +1848,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // into the background connection), drop it now the route is finished — otherwise a lingering
         // "Connected" notification would outlive the workout. With background-connection on, leave it
         // up. Done here (before the discard early-return) so an empty GPS session tears down too. (#215)
-        if (w.gpsEnabled && !NoopPrefs.backgroundConnection(appContext)) {
-            WhoopConnectionService.stop(appContext)
-        }
+        // Non-GPS workouts now hold the service too (see [startWorkoutService]), so this applies to both.
+        stopWorkoutServiceIfOwned()
         val samples = w.samples
         if (samples.size < 2 && track.size < 2) {
             // Workouts & GPS test mode: record WHY a session vanished (too short / no track), tagged .workouts.
@@ -1895,6 +1978,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _activeWorkout.value = updated
         // Re-snapshot the durable non-GPS session so a process kill keeps the latest accumulated HR (#529).
         persistNonGpsWorkout(updated)
+        checkZoneGoal(updated)
     }
 
     // MARK: - Workouts screen (load + manual edit · relabel · dismiss · delete) (#107)
@@ -2709,6 +2793,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      *  Live sent TOGGLE_REALTIME_HR=0, leaving Health Monitor with a frozen value). */
     private var realtimeWanters = 0
 
+    // A workout rehydrated during construction (GPS or non-GPS, both from the init block above) needs its
+    // realtime-HR claim, but that must happen AFTER [realtimeWanters] is initialised or the field
+    // initializer would wipe it. So the claim for a rehydrated session is taken here, below the counter.
+    init {
+        if (_activeWorkout.value != null) holdRealtimeForWorkout()
+    }
+
     /** A screen that shows live HR appeared. Arms the realtime stream on the 0→1 transition, and
      *  blanks the stale smoothing window so a resume shows "—" until a fresh sample lands (#46).
      *  Guarded on 0→1 so a second concurrent HR screen doesn't re-clear an already-live window. */
@@ -3258,6 +3349,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!NoopPrefs.backgroundConnection(appContext)) {
             ble.disconnect()
         }
+        // Drop this ViewModel's workout claim on the realtime stream: the sample collector dies with it, and
+        // a recreated ViewModel that rehydrates the workout takes a fresh claim of its own.
+        releaseRealtimeForWorkout()
         // Release the HR-broadcast radio when this ViewModel goes away — the broadcast is a foreground
         // convenience (read your strap HR on nearby gym kit), not a background service. A relaunch
         // re-resumes it from the persisted toggle.

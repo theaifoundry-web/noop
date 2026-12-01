@@ -4,6 +4,7 @@ import com.noop.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +23,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
@@ -50,7 +57,8 @@ import kotlinx.coroutines.delay
  * Live workout mode (#238) — the in-exercise screen: a big live heart rate, the current HR zone,
  * elapsed time, and live effort building, all from the SAME live feed and scorers the rest of the
  * app uses (no invented numbers). Shown full-screen while a manual workout is active, entered from
- * the Start-workout control. End stops the workout and dismisses.
+ * the Start-workout control. End stops the workout and dismisses. Back or the minimise chevron only HIDES
+ * the view: the workout keeps recording, and AppRoot's floating pill reopens it from any screen.
  *
  * Live HR is the smoothed [AppViewModel.bpm]; the zone is derived from the user's HR-max via the
  * shared [HrZones] model; elapsed time ticks from the workout's start; effort is the running
@@ -136,6 +144,17 @@ fun LiveWorkoutScreen(vm: AppViewModel, onClose: () -> Unit) {
             // hierarchy parity with the iOS live-workout redesign; the elapsed clock moved to its own
             // centered TIME hero below).
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                // Minimise: hide this view and keep recording. Back does the same. The floating pill on
+                // every other screen brings it back; only End or Delete below stop the workout.
+                IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        Icons.Filled.KeyboardArrowDown,
+                        contentDescription = uiString(R.string.workout_view_minimise),
+                        tint = Palette.textPrimary,
+                        modifier = Modifier.size(30.dp),
+                    )
+                }
+                Spacer(Modifier.width(Metrics.space6))
                 Text(
                     w.sport.name, style = NoopType.title1, color = Palette.textPrimary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -175,13 +194,60 @@ fun LiveWorkoutScreen(vm: AppViewModel, onClose: () -> Unit) {
 
             // Centered live-HR hero — tinted to the current zone; the zone label sits on the zone rail below.
             HeroHeartRate(bpm = bpm, zone = zone)
+            // No heart rate: say why instead of a bare dash, so a dropped band is not mistaken for a
+            // workout that is recording nothing. Only claims "not connected" when the active device is a
+            // WHOOP and its link is actually down; otherwise it is simply waiting for the first sample.
+            if (bpm == null) {
+                val live by vm.live.collectAsStateWithLifecycle()
+                val activeIsWhoop by vm.activeIsWhoop.collectAsStateWithLifecycle()
+                val linkDown = activeIsWhoop && !(live.connected && live.bonded)
+                val requestReconnect = rememberRequestScan { vm.connect() }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(Metrics.space8),
+                ) {
+                    Text(
+                        if (linkDown) uiString(R.string.workout_hr_band_disconnected)
+                        else uiString(R.string.workout_hr_waiting),
+                        style = NoopType.subhead,
+                        color = if (linkDown) Palette.statusCritical else Palette.textSecondary,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                    if (linkDown) {
+                        TextButton(onClick = requestReconnect) {
+                            Text(uiString(R.string.workout_hr_reconnect), style = NoopType.headline, color = Palette.accent)
+                        }
+                    }
+                }
+            }
 
             // The accumulating Effort — same liveStrain source and 0–21 / 0–100 scale, rendered as a centered
             // free metric to sit alongside TIME and HEART RATE. Keeps the "of N" scale the iOS redesign dropped.
             EffortGauge(liveStrain = w.liveStrain, effortScale = effortScale)
 
             // Zone section — the zone label capsule on the header row, the five-segment rail, and the band.
-            ZoneRail(zone = zone, zoneSet = zoneSet)
+            ZoneRail(zone = zone, zoneSet = zoneSet, hasHr = bpm != null)
+
+            // Time in each zone + the optional zone goal ("30 min of Zone 2") with what is left of it.
+            // Resolved through WorkoutZoneGoal, the same funnel the goal-reached buzz reads.
+            val zoneGoal by vm.zoneGoal.collectAsStateWithLifecycle()
+            val timeInZone = remember(w.samples, zoneSet) { WorkoutZoneGoal.timeInZone(w.samples, zoneSet) }
+            var showGoalEditor by remember { mutableStateOf(false) }
+            ZoneTimeSection(
+                timeInZone = timeInZone,
+                currentZone = zone,
+                goal = zoneGoal,
+                onEditGoal = { showGoalEditor = true },
+            )
+            if (showGoalEditor) {
+                ZoneGoalDialog(
+                    initial = zoneGoal,
+                    onSave = { vm.setZoneGoal(it); showGoalEditor = false },
+                    onClear = { vm.setZoneGoal(null); showGoalEditor = false },
+                    onDismiss = { showGoalEditor = false },
+                )
+            }
 
             // Live stats grid — avg / peak / effort, from the captured window.
             Row(horizontalArrangement = Arrangement.spacedBy(Metrics.gap), modifier = Modifier.fillMaxWidth()) {
@@ -374,7 +440,7 @@ private fun HeroHeartRate(bpm: Int?, zone: Int) {
 }
 
 @Composable
-private fun ZoneRail(zone: Int, zoneSet: com.noop.analytics.HrZoneSet) {
+private fun ZoneRail(zone: Int, zoneSet: com.noop.analytics.HrZoneSet, hasHr: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // Header row: the section label with the current-zone capsule on the right (moved off the HR hero).
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -382,7 +448,9 @@ private fun ZoneRail(zone: Int, zoneSet: com.noop.analytics.HrZoneSet) {
             Spacer(Modifier.weight(1f))
             val capsuleTint = if (zone >= 1) Palette.hrZoneColor(zone) else Palette.effortColor
             Text(
-                if (zone >= 1) "Zone $zone · ${zoneName(zone)}" else "Below Zone 1",
+                // With no heart rate at all, "Below Zone 1" would claim a reading that does not exist.
+                if (!hasHr) uiString(R.string.workout_hr_none)
+                else if (zone >= 1) "Zone $zone · ${zoneName(zone)}" else "Below Zone 1",
                 style = NoopType.captionNumber,
                 color = capsuleTint,
                 modifier = Modifier
@@ -436,4 +504,200 @@ private fun zoneName(zone: Int): String = when (zone) {
     4 -> "Threshold"
     5 -> "Maximum"
     else -> ""
+}
+
+/**
+ * Live time in each HR zone, plus the zone goal's countdown when one is set. The goal card leads, since it
+ * is the number a user pacing a Zone 2 session is watching: what is LEFT, not what is done.
+ */
+@Composable
+private fun ZoneTimeSection(
+    timeInZone: com.noop.analytics.TimeInZone,
+    currentZone: Int,
+    goal: ZoneGoal?,
+    onEditGoal: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(Metrics.space10)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Overline(uiString(R.string.workout_zones_time_title))
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onEditGoal) {
+                Text(
+                    if (goal == null) uiString(R.string.workout_zone_goal_set)
+                    else uiString(R.string.workout_zone_goal_edit),
+                    style = NoopType.captionNumber, color = Palette.accent,
+                )
+            }
+        }
+
+        if (goal != null) {
+            val progress = WorkoutZoneGoal.progress(timeInZone, goal)
+            val tint = Palette.hrZoneColor(goal.zone)
+            Column(
+                verticalArrangement = Arrangement.spacedBy(Metrics.space8),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(tint.copy(alpha = 0.10f), RoundedCornerShape(Metrics.cornerSm))
+                    .border(1.dp, tint.copy(alpha = 0.45f), RoundedCornerShape(Metrics.cornerSm))
+                    .padding(Metrics.space14),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        uiString(R.string.workout_zone_goal_title, goal.zone),
+                        style = NoopType.subhead, color = tint,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        uiString(
+                            R.string.workout_zone_goal_of,
+                            elapsedClock(progress.doneSeconds), elapsedClock(goal.targetSeconds),
+                        ),
+                        style = NoopType.captionNumber, color = Palette.textSecondary,
+                    )
+                }
+                Text(
+                    if (progress.reached) uiString(R.string.workout_zone_goal_reached)
+                    else uiString(R.string.workout_zone_goal_left, elapsedClock(progress.remainingSeconds)),
+                    style = NoopType.number(30f), color = Palette.textPrimary,
+                )
+                ProgressTrack(fraction = progress.fraction, color = tint, height = 8.dp)
+            }
+        }
+
+        // One row per zone: chip, a bar scaled to the longest zone so far, and the time.
+        val longest = (1..5).maxOf { timeInZone.secondsInZone(it) }.coerceAtLeast(1.0)
+        (5 downTo 1).forEach { z ->
+            val secs = timeInZone.secondsInZone(z)
+            val color = Palette.hrZoneColor(z)
+            val emphasised = z == currentZone || z == goal?.zone
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Metrics.space10),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    uiString(R.string.l10n_live_workout_screen_z_z_d3991a28, z),
+                    style = NoopType.captionNumber,
+                    color = if (emphasised) color else Palette.textSecondary,
+                    modifier = Modifier.width(28.dp),
+                )
+                Box(Modifier.weight(1f)) {
+                    ProgressTrack(
+                        fraction = (secs / longest).toFloat(),
+                        color = if (emphasised) color else color.copy(alpha = 0.6f),
+                        height = 6.dp,
+                    )
+                }
+                Text(
+                    elapsedClock(secs.toLong()),
+                    style = NoopType.captionNumber,
+                    color = if (emphasised) Palette.textPrimary else Palette.textSecondary,
+                    modifier = Modifier.width(56.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                )
+            }
+        }
+    }
+}
+
+/** A rounded track with a filled portion; [fraction] is clamped to 0..1. */
+@Composable
+private fun ProgressTrack(fraction: Float, color: androidx.compose.ui.graphics.Color, height: androidx.compose.ui.unit.Dp) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(RoundedCornerShape(50))
+            .background(Palette.hairline),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                .height(height)
+                .clip(RoundedCornerShape(50))
+                .background(color),
+        )
+    }
+}
+
+/** Pick the goal zone and minutes. Minutes step by [WorkoutZoneGoal.MINUTES_STEP] inside its range. */
+@Composable
+private fun ZoneGoalDialog(
+    initial: ZoneGoal?,
+    onSave: (ZoneGoal) -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val start = initial ?: WorkoutZoneGoal.default
+    var zone by remember { mutableStateOf(start.zone) }
+    var minutes by remember { mutableStateOf(start.minutes) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Palette.surfaceOverlay,
+        title = { Text(uiString(R.string.workout_zone_goal_dialog_title), style = NoopType.title2, color = Palette.textPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Metrics.space16)) {
+                Overline(uiString(R.string.workout_zone_goal_dialog_zone))
+                Row(horizontalArrangement = Arrangement.spacedBy(Metrics.space6), modifier = Modifier.fillMaxWidth()) {
+                    WorkoutZoneGoal.zoneRange.forEach { z ->
+                        val color = Palette.hrZoneColor(z)
+                        val selected = z == zone
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(Metrics.cornerBadge))
+                                .background(if (selected) color else color.copy(alpha = 0.15f))
+                                .clickable(role = androidx.compose.ui.semantics.Role.RadioButton) { zone = z },
+                        ) {
+                            Text(
+                                uiString(R.string.l10n_live_workout_screen_z_z_d3991a28, z),
+                                style = NoopType.captionNumber,
+                                color = if (selected) Palette.surfaceBase else Palette.textPrimary,
+                            )
+                        }
+                    }
+                }
+                Overline(uiString(R.string.workout_zone_goal_dialog_time))
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    IconButton(
+                        onClick = { minutes = (minutes - WorkoutZoneGoal.MINUTES_STEP).coerceIn(WorkoutZoneGoal.minutesRange) },
+                        enabled = minutes > WorkoutZoneGoal.minutesRange.first,
+                    ) {
+                        Icon(Icons.Filled.Remove, contentDescription = uiString(R.string.workout_zone_goal_less), tint = Palette.textPrimary)
+                    }
+                    Text(
+                        uiString(R.string.workout_zone_goal_minutes, minutes),
+                        style = NoopType.number(24f), color = Palette.textPrimary,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = { minutes = (minutes + WorkoutZoneGoal.MINUTES_STEP).coerceIn(WorkoutZoneGoal.minutesRange) },
+                        enabled = minutes < WorkoutZoneGoal.minutesRange.last,
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = uiString(R.string.workout_zone_goal_more), tint = Palette.textPrimary)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(WorkoutZoneGoal.sanitize(zone, minutes)) }) {
+                Text(uiString(R.string.workout_zone_goal_save), style = NoopType.body, color = Palette.accent)
+            }
+        },
+        dismissButton = {
+            Row {
+                if (initial != null) {
+                    TextButton(onClick = onClear) {
+                        Text(uiString(R.string.workout_zone_goal_clear), style = NoopType.body, color = Palette.statusCritical)
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(uiString(R.string.l10n_live_workout_screen_cancel_77dfd213), style = NoopType.body, color = Palette.textSecondary)
+                }
+            }
+        },
+    )
 }

@@ -165,9 +165,15 @@ object CerebralStore {
     private const val KEY_DESK_AUTO_TODAY = "deskAutoCounts"
     private const val KEY_DESK_LAST_BUZZ_INFO = "deskLastBuzzInfo"
 
-    /** Automatic desk resets (band buzz after long sitting, walks counted). On by default. */
+    /** Automatic desk resets: walks after sitting counted from the band. On by default. The buzz has its own switch. */
     fun deskAutoEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_DESK_AUTO, true)
     fun setDeskAutoEnabled(ctx: Context, on: Boolean) { prefs(ctx).edit().putBoolean(KEY_DESK_AUTO, on).apply(); bump() }
+
+    private const val KEY_DESK_BUZZ = "deskBuzz"
+
+    /** The stand-up buzz on its own (Settings and the checklist editor). Off keeps the counting. On by default. */
+    fun deskBuzzEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_DESK_BUZZ, true)
+    fun setDeskBuzzEnabled(ctx: Context, on: Boolean) { prefs(ctx).edit().putBoolean(KEY_DESK_BUZZ, on).apply(); bump() }
 
     /** Minutes of sitting before the band buzzes. */
     fun deskSitMinutes(ctx: Context): Int = prefs(ctx).getInt(KEY_DESK_SIT_MIN, 45).coerceIn(30, 120)

@@ -4808,7 +4808,7 @@ class WhoopBleClient(
         if (!InactivityPrefs.enabled(context)) return
         // Fork: Cerebral's automatic desk resets replace this reminder while they are on, so the wrist
         // never gets two buzzes for the same sit.
-        if (com.noop.cerebral.CerebralStore.deskAutoEnabled(context)) return
+        if (com.noop.cerebral.CerebralStore.deskAutoEnabled(context) && com.noop.cerebral.CerebralStore.deskBuzzEnabled(context)) return
         ioScope.launch {
             try {
                 val nowSec = System.currentTimeMillis() / 1000L

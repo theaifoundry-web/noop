@@ -417,14 +417,19 @@ private fun EditListDialog(onDismiss: () -> Unit) {
                 item {
                     // Fork: automatic desk resets on the band.
                     val auto = remember(version) { CerebralStore.deskAutoEnabled(ctx) }
+                    val buzzOn = remember(version) { CerebralStore.deskBuzzEnabled(ctx) }
                     val sitMin = remember(version) { CerebralStore.deskSitMinutes(ctx) }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
                         Overline("Desk resets on the band")
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Buzz after a long sit and count my walks", style = NoopType.body, color = Palette.textPrimary, modifier = Modifier.weight(1f))
+                            Text("Count my walks after sitting", style = NoopType.body, color = Palette.textPrimary, modifier = Modifier.weight(1f))
                             Switch(checked = auto, onCheckedChange = { CerebralStore.setDeskAutoEnabled(ctx, it); version++ })
                         }
-                        if (auto) {
+                        if (auto) Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Buzz me after a long sit", style = NoopType.body, color = Palette.textPrimary, modifier = Modifier.weight(1f))
+                            Switch(checked = buzzOn, onCheckedChange = { CerebralStore.setDeskBuzzEnabled(ctx, it); version++ })
+                        }
+                        if (auto && buzzOn) {
                             Text("Buzz after sitting for", style = NoopType.caption, color = Palette.textTertiary)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf(30, 45, 60, 90).forEach { m -> SmallPill("$m min", selected = m == sitMin) { CerebralStore.setDeskSitMinutes(ctx, m); version++ } }

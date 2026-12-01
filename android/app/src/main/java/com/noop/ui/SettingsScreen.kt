@@ -3418,6 +3418,18 @@ fun SettingsScreen(
                 )
                 // Fork: the Live sessions (beta) toggle is gone with the feature.
                 SettingsRowDivider()
+                // Fork: the Cerebral stand-up buzz. Off stops the buzz only; walks are still counted as desk resets.
+                var deskBuzz by remember { mutableStateOf(com.noop.cerebral.CerebralStore.deskBuzzEnabled(context)) }
+                SettingsToggleRow(
+                    title = "Stand-up reminder buzz",
+                    detail = "One very light buzz on the band after a long sit (Cerebral desk resets). Never in the first hour after waking, the hour before bed, or when you're already up. Turning it off stops the buzz only: walks after sitting are still counted in Cerebral.",
+                    checked = deskBuzz,
+                    onCheckedChange = {
+                        deskBuzz = it
+                        com.noop.cerebral.CerebralStore.setDeskBuzzEnabled(context, it)
+                    },
+                )
+                SettingsRowDivider()
                 SettingsToggleRow(
                     title = uiString(R.string.l10n_settings_screen_stress_check_ins_haptic_bf2746ba),
                     detail = "Lets NOOP notice a fresh HRV dip while you're still and offer a minute to breathe. \"Stress\" here is an autonomic proxy from your own baseline, never a diagnosis. The strap gives one light confirming buzz; no push notification.",

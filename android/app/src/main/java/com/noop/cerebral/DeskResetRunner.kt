@@ -40,10 +40,13 @@ object DeskResetRunner {
         val bedTs = bedDate.atTime(LocalTime.of(bedMin / 60, bedMin % 60)).atZone(zone).toEpochSecond()
 
         val cfg = DeskResetEngine.Config(sitMinutes = CerebralStore.deskSitMinutes(ctx))
-        val d = DeskResetEngine.evaluate(grav, nowSec, wakeTs, bedTs, worn, CerebralStore.deskState(ctx), cfg)
-        CerebralStore.saveDeskState(ctx, d.next)
+        val prev = CerebralStore.deskState(ctx)
+        val d = DeskResetEngine.evaluate(grav, nowSec, wakeTs, bedTs, worn, prev, cfg)
+        // The buzz can be switched off on its own (Settings); counting carries on either way.
+        val buzz = d.buzz && CerebralStore.deskBuzzEnabled(ctx)
+        CerebralStore.saveDeskState(ctx, if (buzz) d.next else d.next.copy(lastBuzzAt = prev.lastBuzzAt))
         d.resets.forEach { CerebralStore.addAutoDeskReset(ctx, it) }
-        if (d.buzz) CerebralStore.setLastDeskBuzz(ctx, nowSec)
-        return d.buzz
+        if (buzz) CerebralStore.setLastDeskBuzz(ctx, nowSec)
+        return buzz
     }
 }

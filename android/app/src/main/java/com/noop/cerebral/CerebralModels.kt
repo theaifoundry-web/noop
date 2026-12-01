@@ -41,7 +41,7 @@ data class CerebralHabit(
             CerebralHabit("water", "Water target", HabitGroup.DAYTIME, 3, HabitKind.AUTO_WATER,
                 hint = "From Nutrition. Sip steadily, don't chug a litre at once"),
             CerebralHabit("desk_resets", "Desk resets", HabitGroup.DAYTIME, 2, HabitKind.COUNTER,
-                hint = "Every 45 to 60 min: stand slowly, 10 calf raises, walk 2 min", target = 8),
+                hint = "Stand slowly, 10 calf raises, walk 2 min. The band buzzes once after a long sit and counts the walk; tap + for any it missed", target = 8),
             CerebralHabit("zone2", "Zone 2 cardio, 30 min", HabitGroup.DAYTIME, 3, HabitKind.AUTO_ZONE2,
                 hint = "From your recorded workouts. Cool down 5 min before stopping"),
             CerebralHabit("protein", "Protein target", HabitGroup.DAYTIME, 2, HabitKind.AUTO_PROTEIN,

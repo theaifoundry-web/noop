@@ -4768,8 +4768,47 @@ class WhoopBleClient(
         }
     }
 
+    /**
+     * Fork: Cerebral automatic desk resets. One gentlest-possible buzz after a long sit (no buzz in the
+     * first hour after waking, the hour before bed, or when already moving), and walks after sitting
+     * counted into the Cerebral checklist. All the rules live in the pure, tested DeskResetEngine.
+     */
+    private fun maybeDeskReset() {
+        if (!com.noop.cerebral.CerebralStore.deskAutoEnabled(context)) return
+        ioScope.launch {
+            try {
+                val buzzNow = com.noop.cerebral.DeskResetRunner.check(context, repository, deviceId, _state.value.worn)
+                if (buzzNow) {
+                    handler.post { buzzGentlestOnce() }
+                    log("Desk reset: one gentle buzz after a long sit.")
+                }
+            } catch (t: Throwable) {
+                log("Desk reset: check failed (${t.message})")
+            }
+        }
+    }
+
+    /**
+     * Fork: the softest single buzz the WHOOP 4.0 can give, whatever the user's buzz-strength setting: one
+     * play of the pattern (no repeats) cut by STOP_HAPTICS after the Gentle delay (see [HapticTuning]).
+     * A 5/MG has no strength control, so it gets its normal single buzz.
+     */
+    fun buzzGentlestOnce() {
+        if (connectedFamily == DeviceFamily.WHOOP5) { buzz(1); return }
+        val style = HapticTuning.style(context)
+        send(CommandNumber.RUN_HAPTICS_PATTERN, byteArrayOf(style.toByte(), 0, 0, 0, 0))
+        HapticTuning.Strength.GENTLE.cutAfterMs?.let { cut ->
+            handler.removeCallbacks(gentleCutRunnable)
+            handler.postDelayed(gentleCutRunnable, cut)
+        }
+        log("Buzz: gentlest single (patternId=$style, cut)")
+    }
+
     private fun maybeBuzzInactivity() {
         if (!InactivityPrefs.enabled(context)) return
+        // Fork: Cerebral's automatic desk resets replace this reminder while they are on, so the wrist
+        // never gets two buzzes for the same sit.
+        if (com.noop.cerebral.CerebralStore.deskAutoEnabled(context)) return
         ioScope.launch {
             try {
                 val nowSec = System.currentTimeMillis() / 1000L
@@ -11454,6 +11493,7 @@ class WhoopBleClient(
         // Existing inactivity/stress/nap hooks retain their stricter HISTORY_COMPLETE semantics.
         if (reason == "HISTORY_COMPLETE") {
             maybeBuzzInactivity()
+            maybeDeskReset()
             maybeBuzzHydration()
             // L3 stress check-in (v5): same read-only hook — fire the StressOnsetDetector over the live
             // R-R buffer. Self-gates on the BiofeedbackPrefs master/auto toggles (inert when off).

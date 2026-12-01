@@ -148,7 +148,10 @@ object CerebralLoader {
                         HabitKind.MANUAL -> CerebralScore.HabitState(h, if ((ticks[h.id] ?: 0) > 0) 1.0 else 0.0)
                         HabitKind.COUNTER -> {
                             val n = ticks[h.id] ?: 0
-                            CerebralScore.HabitState(h, (n.toDouble() / h.target.coerceAtLeast(1)).coerceAtMost(1.0), "$n of ${h.target}")
+                            // Fork: say how many the band counted by itself, so a wearer can tell its count from their taps.
+                            val auto = if (h.id == "desk_resets") CerebralStore.autoDeskResets(ctx, key).coerceAtMost(n) else 0
+                            CerebralScore.HabitState(h, (n.toDouble() / h.target.coerceAtLeast(1)).coerceAtMost(1.0),
+                                "$n of ${h.target}" + if (auto > 0) " ($auto counted by the band)" else "")
                         }
                         HabitKind.AUTO_WATER -> {
                             val c = if (waterTarget > 0) (waterMl / waterTarget).coerceIn(0.0, 1.0) else 0.0

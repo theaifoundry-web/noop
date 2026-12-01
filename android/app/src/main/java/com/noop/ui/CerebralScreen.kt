@@ -414,6 +414,26 @@ private fun EditListDialog(onDismiss: () -> Unit) {
                 item {
                     Text("Switch an item off to leave it out of the list and the score.", style = NoopType.caption, color = Palette.textTertiary)
                 }
+                item {
+                    // Fork: automatic desk resets on the band.
+                    val auto = remember(version) { CerebralStore.deskAutoEnabled(ctx) }
+                    val sitMin = remember(version) { CerebralStore.deskSitMinutes(ctx) }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+                        Overline("Desk resets on the band")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Buzz after a long sit and count my walks", style = NoopType.body, color = Palette.textPrimary, modifier = Modifier.weight(1f))
+                            Switch(checked = auto, onCheckedChange = { CerebralStore.setDeskAutoEnabled(ctx, it); version++ })
+                        }
+                        if (auto) {
+                            Text("Buzz after sitting for", style = NoopType.caption, color = Palette.textTertiary)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(30, 45, 60, 90).forEach { m -> SmallPill("$m min", selected = m == sitMin) { CerebralStore.setDeskSitMinutes(ctx, m); version++ } }
+                            }
+                            Text("One very light buzz, once per sit. None in the first hour after you wake, the hour before your usual bedtime, or when you're already up. The band shares motion every 7 to 15 minutes, so the buzz and the count can land that much late.",
+                                style = NoopType.caption, color = Palette.textTertiary)
+                        }
+                    }
+                }
                 items(all.size) { i ->
                     val h = all[i]
                     Row(verticalAlignment = Alignment.CenterVertically) {

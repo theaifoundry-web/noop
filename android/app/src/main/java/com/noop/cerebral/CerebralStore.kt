@@ -156,6 +156,50 @@ object CerebralStore {
         return now.coerceIn(0, 99)
     }
 
+    // ---------------------------------------------------------------- automatic desk resets
+
+    private const val KEY_DESK_AUTO = "deskAuto"
+    private const val KEY_DESK_SIT_MIN = "deskSitMin"
+    private const val KEY_DESK_LAST_BUZZ = "deskLastBuzz"
+    private const val KEY_DESK_LAST_WALK = "deskLastWalk"
+    private const val KEY_DESK_AUTO_TODAY = "deskAutoCounts"
+    private const val KEY_DESK_LAST_BUZZ_INFO = "deskLastBuzzInfo"
+
+    /** Automatic desk resets (band buzz after long sitting, walks counted). On by default. */
+    fun deskAutoEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_DESK_AUTO, true)
+    fun setDeskAutoEnabled(ctx: Context, on: Boolean) { prefs(ctx).edit().putBoolean(KEY_DESK_AUTO, on).apply(); bump() }
+
+    /** Minutes of sitting before the band buzzes. */
+    fun deskSitMinutes(ctx: Context): Int = prefs(ctx).getInt(KEY_DESK_SIT_MIN, 45).coerceIn(30, 120)
+    fun setDeskSitMinutes(ctx: Context, min: Int) { prefs(ctx).edit().putInt(KEY_DESK_SIT_MIN, min.coerceIn(30, 120)).apply(); bump() }
+
+    fun deskState(ctx: Context): DeskResetEngine.State = DeskResetEngine.State(
+        lastBuzzAt = prefs(ctx).getLong(KEY_DESK_LAST_BUZZ, 0L),
+        lastCountedWalkStart = prefs(ctx).getLong(KEY_DESK_LAST_WALK, 0L),
+    )
+
+    fun saveDeskState(ctx: Context, s: DeskResetEngine.State) {
+        prefs(ctx).edit().putLong(KEY_DESK_LAST_BUZZ, s.lastBuzzAt).putLong(KEY_DESK_LAST_WALK, s.lastCountedWalkStart).apply()
+    }
+
+    /** Add one automatically counted desk reset for the day of [walkStart]; also kept apart so the tab can say how many were automatic. */
+    fun addAutoDeskReset(ctx: Context, walkStart: Long) {
+        val day = dayKey(walkStart)
+        val o = runCatching { JSONObject(prefs(ctx).getString(KEY_DESK_AUTO_TODAY, "{}")) }.getOrDefault(JSONObject())
+        val cutoff = LocalDate.now(zone()).minusDays(14).toString()
+        o.keys().asSequence().toList().filter { it < cutoff }.forEach { o.remove(it) }
+        o.put(day, o.optInt(day, 0) + 1)
+        prefs(ctx).edit().putString(KEY_DESK_AUTO_TODAY, o.toString()).apply()
+        addCount(ctx, day, "desk_resets", 1)
+    }
+
+    /** How many of [day]'s desk resets were counted automatically. */
+    fun autoDeskResets(ctx: Context, day: String): Int =
+        runCatching { JSONObject(prefs(ctx).getString(KEY_DESK_AUTO_TODAY, "{}")).optInt(day, 0) }.getOrDefault(0)
+
+    fun setLastDeskBuzz(ctx: Context, ts: Long) { prefs(ctx).edit().putLong(KEY_DESK_LAST_BUZZ_INFO, ts).apply(); bump() }
+    fun lastDeskBuzz(ctx: Context): Long = prefs(ctx).getLong(KEY_DESK_LAST_BUZZ_INFO, 0L)
+
     // ---------------------------------------------------------------- symptoms
 
     private fun symptomFrom(o: JSONObject): CerebralSymptom? {

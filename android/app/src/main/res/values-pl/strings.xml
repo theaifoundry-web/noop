@@ -2621,6 +2621,10 @@
     <string name="workout_action_recording">Nagrywanie treningu</string>
     <string name="workout_view_minimise">Zminimalizuj trening</string>
     <string name="workout_pill_return_to_workout">Wróć do treningu: %1$s</string>
+    <string name="workout_hr_band_disconnected">Opaska nie jest połączona, więc tętno nie jest rejestrowane.</string>
+    <string name="workout_hr_waiting">Czekam na tętno z opaski…</string>
+    <string name="workout_hr_reconnect">Połącz ponownie opaskę</string>
+    <string name="workout_hr_none">Brak tętna</string>
     <string name="workout_zones_time_title">Czas w strefach</string>
     <string name="workout_zone_goal_set">Ustaw cel</string>
     <string name="workout_zone_goal_edit">Edytuj cel</string>

@@ -2603,6 +2603,10 @@
     <string name="workout_action_recording">A gravar treino</string>
     <string name="workout_view_minimise">Minimizar treino</string>
     <string name="workout_pill_return_to_workout">Voltar ao teu treino de %1$s</string>
+    <string name="workout_hr_band_disconnected">Banda não ligada, por isso a frequência cardíaca não está a ser registada.</string>
+    <string name="workout_hr_waiting">À espera da frequência cardíaca da banda…</string>
+    <string name="workout_hr_reconnect">Voltar a ligar a banda</string>
+    <string name="workout_hr_none">Sem frequência cardíaca</string>
     <string name="workout_zones_time_title">Tempo por zona</string>
     <string name="workout_zone_goal_set">Definir objetivo</string>
     <string name="workout_zone_goal_edit">Editar objetivo</string>

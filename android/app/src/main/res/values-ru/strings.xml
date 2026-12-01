@@ -2455,6 +2455,10 @@
     <string name="workout_action_recording">Запись тренировки</string>
     <string name="workout_view_minimise">Свернуть тренировку</string>
     <string name="workout_pill_return_to_workout">Вернуться к тренировке: %1$s</string>
+    <string name="workout_hr_band_disconnected">Браслет не подключён, пульс не записывается.</string>
+    <string name="workout_hr_waiting">Ожидание пульса от браслета…</string>
+    <string name="workout_hr_reconnect">Переподключить браслет</string>
+    <string name="workout_hr_none">Нет пульса</string>
     <string name="workout_zones_time_title">Время в зонах</string>
     <string name="workout_zone_goal_set">Задать цель</string>
     <string name="workout_zone_goal_edit">Изменить цель</string>

@@ -2517,6 +2517,10 @@
     <string name="workout_action_recording">正在记录锻炼</string>
     <string name="workout_view_minimise">最小化锻炼</string>
     <string name="workout_pill_return_to_workout">返回你的%1$s锻炼</string>
+    <string name="workout_hr_band_disconnected">手环未连接，未在记录心率。</string>
+    <string name="workout_hr_waiting">正在等待手环的心率…</string>
+    <string name="workout_hr_reconnect">重新连接手环</string>
+    <string name="workout_hr_none">无心率</string>
     <string name="workout_zones_time_title">各心率区时间</string>
     <string name="workout_zone_goal_set">设定目标</string>
     <string name="workout_zone_goal_edit">编辑目标</string>

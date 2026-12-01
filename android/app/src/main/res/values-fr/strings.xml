@@ -2610,6 +2610,10 @@
     <string name="workout_action_recording">Enregistrement de l\'entraînement</string>
     <string name="workout_view_minimise">Réduire l\'entraînement</string>
     <string name="workout_pill_return_to_workout">Revenir à ton entraînement %1$s</string>
+    <string name="workout_hr_band_disconnected">Bracelet non connecté : aucune fréquence cardiaque n\'est enregistrée.</string>
+    <string name="workout_hr_waiting">En attente de la fréquence cardiaque du bracelet…</string>
+    <string name="workout_hr_reconnect">Reconnecter le bracelet</string>
+    <string name="workout_hr_none">Pas de fréquence cardiaque</string>
     <string name="workout_zones_time_title">Temps par zone</string>
     <string name="workout_zone_goal_set">Définir un objectif</string>
     <string name="workout_zone_goal_edit">Modifier l\'objectif</string>

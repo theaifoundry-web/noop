@@ -2593,6 +2593,10 @@
     <string name="workout_action_recording">Registrazione allenamento</string>
     <string name="workout_view_minimise">Riduci allenamento</string>
     <string name="workout_pill_return_to_workout">Torna al tuo allenamento di %1$s</string>
+    <string name="workout_hr_band_disconnected">Fascia non connessa, quindi la frequenza cardiaca non viene registrata.</string>
+    <string name="workout_hr_waiting">In attesa della frequenza cardiaca dalla fascia…</string>
+    <string name="workout_hr_reconnect">Ricollega la fascia</string>
+    <string name="workout_hr_none">Nessuna frequenza cardiaca</string>
     <string name="workout_zones_time_title">Tempo nelle zone</string>
     <string name="workout_zone_goal_set">Imposta obiettivo</string>
     <string name="workout_zone_goal_edit">Modifica obiettivo</string>

@@ -2624,6 +2624,10 @@
     <string name="workout_action_recording">Workout wird aufgezeichnet</string>
     <string name="workout_view_minimise">Workout minimieren</string>
     <string name="workout_pill_return_to_workout">Zurück zu deinem %1$s-Workout</string>
+    <string name="workout_hr_band_disconnected">Band nicht verbunden, daher wird keine Herzfrequenz aufgezeichnet.</string>
+    <string name="workout_hr_waiting">Warte auf Herzfrequenz vom Band…</string>
+    <string name="workout_hr_reconnect">Band neu verbinden</string>
+    <string name="workout_hr_none">Keine Herzfrequenz</string>
     <string name="workout_zones_time_title">Zeit in Zonen</string>
     <string name="workout_zone_goal_set">Ziel setzen</string>
     <string name="workout_zone_goal_edit">Ziel bearbeiten</string>

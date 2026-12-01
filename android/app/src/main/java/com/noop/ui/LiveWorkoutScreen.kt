@@ -194,13 +194,40 @@ fun LiveWorkoutScreen(vm: AppViewModel, onClose: () -> Unit) {
 
             // Centered live-HR hero — tinted to the current zone; the zone label sits on the zone rail below.
             HeroHeartRate(bpm = bpm, zone = zone)
+            // No heart rate: say why instead of a bare dash, so a dropped band is not mistaken for a
+            // workout that is recording nothing. Only claims "not connected" when the active device is a
+            // WHOOP and its link is actually down; otherwise it is simply waiting for the first sample.
+            if (bpm == null) {
+                val live by vm.live.collectAsStateWithLifecycle()
+                val activeIsWhoop by vm.activeIsWhoop.collectAsStateWithLifecycle()
+                val linkDown = activeIsWhoop && !(live.connected && live.bonded)
+                val requestReconnect = rememberRequestScan { vm.connect() }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(Metrics.space8),
+                ) {
+                    Text(
+                        if (linkDown) uiString(R.string.workout_hr_band_disconnected)
+                        else uiString(R.string.workout_hr_waiting),
+                        style = NoopType.subhead,
+                        color = if (linkDown) Palette.statusCritical else Palette.textSecondary,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                    if (linkDown) {
+                        TextButton(onClick = requestReconnect) {
+                            Text(uiString(R.string.workout_hr_reconnect), style = NoopType.headline, color = Palette.accent)
+                        }
+                    }
+                }
+            }
 
             // The accumulating Effort — same liveStrain source and 0–21 / 0–100 scale, rendered as a centered
             // free metric to sit alongside TIME and HEART RATE. Keeps the "of N" scale the iOS redesign dropped.
             EffortGauge(liveStrain = w.liveStrain, effortScale = effortScale)
 
             // Zone section — the zone label capsule on the header row, the five-segment rail, and the band.
-            ZoneRail(zone = zone, zoneSet = zoneSet)
+            ZoneRail(zone = zone, zoneSet = zoneSet, hasHr = bpm != null)
 
             // Time in each zone + the optional zone goal ("30 min of Zone 2") with what is left of it.
             // Resolved through WorkoutZoneGoal, the same funnel the goal-reached buzz reads.
@@ -413,7 +440,7 @@ private fun HeroHeartRate(bpm: Int?, zone: Int) {
 }
 
 @Composable
-private fun ZoneRail(zone: Int, zoneSet: com.noop.analytics.HrZoneSet) {
+private fun ZoneRail(zone: Int, zoneSet: com.noop.analytics.HrZoneSet, hasHr: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // Header row: the section label with the current-zone capsule on the right (moved off the HR hero).
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -421,7 +448,9 @@ private fun ZoneRail(zone: Int, zoneSet: com.noop.analytics.HrZoneSet) {
             Spacer(Modifier.weight(1f))
             val capsuleTint = if (zone >= 1) Palette.hrZoneColor(zone) else Palette.effortColor
             Text(
-                if (zone >= 1) "Zone $zone · ${zoneName(zone)}" else "Below Zone 1",
+                // With no heart rate at all, "Below Zone 1" would claim a reading that does not exist.
+                if (!hasHr) uiString(R.string.workout_hr_none)
+                else if (zone >= 1) "Zone $zone · ${zoneName(zone)}" else "Below Zone 1",
                 style = NoopType.captionNumber,
                 color = capsuleTint,
                 modifier = Modifier

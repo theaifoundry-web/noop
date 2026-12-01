@@ -9618,6 +9618,25 @@ class WhoopBleClient(
         reconcileRealtime()
     }
 
+    /**
+     * Re-send TOGGLE_REALTIME_HR(1) now, once, if the stream is wanted and armed but no live HR has landed.
+     * Used when a workout starts: the first toggle can be swallowed (e.g. right after a bond, mid history
+     * offload), and the keep-alive only re-sends it on its next 30 s tick, so heart rate could take up to half
+     * a minute to appear. This sends nothing new: it is the same command the WHOOP 4 keep-alive already
+     * re-sends every tick and the #1865 recovery sends on a 5/MG, just sooner. No-op when unbonded or when
+     * live HR is already flowing. Main-looper confined like [reconcileRealtime].
+     */
+    fun nudgeRealtimeIfSilent(silentForMs: Long = 2_000L) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post { nudgeRealtimeIfSilent(silentForMs) }
+            return
+        }
+        if (!wantsRealtime || !realtimeArmed || !_state.value.bonded) return
+        if (System.currentTimeMillis() - lastLiveHrAtMs < silentForMs) return
+        log("Workout: no live HR yet — re-sending the realtime toggle now instead of at the next keep-alive")
+        send(CommandNumber.TOGGLE_REALTIME_HR, byteArrayOf(1))
+    }
+
     /** The Live screen no longer needs realtime HR; clear its want and reconcile. The stream stays armed
      *  if the continuous-capture preference ([keepStreamForData]) still wants it. Port of
      *  `BLEManager.stopRealtime`. */

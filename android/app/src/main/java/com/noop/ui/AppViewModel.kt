@@ -1710,6 +1710,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             startWorkoutService()
         }
         holdRealtimeForWorkout()
+        nudgeRealtimeUntilHr(startMs)
+    }
+
+    /** Heart rate could take up to half a minute to appear on a new workout: if the strap swallowed the
+     *  first realtime toggle, only the next 30 s keep-alive re-sent it. Re-send it a few times early instead,
+     *  stopping as soon as a sample lands or the workout ends. See [com.noop.ble.WhoopBleClient.nudgeRealtimeIfSilent]. */
+    private fun nudgeRealtimeUntilHr(startMs: Long) {
+        viewModelScope.launch {
+            for (waitMs in longArrayOf(3_000L, 5_000L, 7_000L)) {
+                delay(waitMs)
+                if (_activeWorkout.value?.startMs != startMs || _bpm.value != null) return@launch
+                ble.nudgeRealtimeIfSilent()
+            }
+        }
     }
 
     /** Snapshot the in-flight NON-GPS workout to durable storage (#529). No-op for a GPS session (the

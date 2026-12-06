@@ -53,9 +53,27 @@ object SleepTiming {
     /** Regularity 0..1 from bed and wake clock times (one per night, recent nights). Null under 3 nights. */
     fun timingConsistency(bedMinutes: List<Int>, wakeMinutes: List<Int>): Double? {
         if (bedMinutes.size < MIN_NIGHTS || wakeMinutes.size < MIN_NIGHTS) return null
-        val b = circularSdMinutes(bedMinutes) ?: return null
-        val w = circularSdMinutes(wakeMinutes) ?: return null
+        val b = circularSdMinutes(trimOutliers(bedMinutes)) ?: return null
+        val w = circularSdMinutes(trimOutliers(wakeMinutes)) ?: return null
         return (sdCredit(b) + sdCredit(w)) / 2.0
+    }
+
+    /** Fork: from this many nights on, the most unusual tenth are left out of the regularity SD. */
+    const val TRIM_MIN_NIGHTS = 7
+    const val TRIM_FRACTION = 0.10
+
+    /**
+     * Fork (Dec 2026): drop the most unusual tenth of the nights (at least one, from [TRIM_MIN_NIGHTS] on)
+     * before the SD. A standard deviation squares each gap, so over 28 nights a single night shifted by four
+     * hours (a flight, a party, a night the band read badly) added about 45 minutes of SD by itself and
+     * could take the whole regularity credit to zero. Fewer than [TRIM_MIN_NIGHTS] nights are used as is.
+     */
+    fun trimOutliers(minutes: List<Int>): List<Int> {
+        if (minutes.size < TRIM_MIN_NIGHTS) return minutes
+        val mean = circularMeanMinute(minutes) ?: return minutes
+        fun gap(m: Int): Int { val d = ((m - mean) % 1440 + 1440) % 1440; return if (d > 720) 1440 - d else d }
+        val drop = maxOf(1, kotlin.math.floor(minutes.size * TRIM_FRACTION).toInt())
+        return minutes.sortedBy { gap(it) }.take(minutes.size - drop)
     }
 
     /** Median bpm in the 30 minutes before [onsetTs], or null with too few samples. */

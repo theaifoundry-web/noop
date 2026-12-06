@@ -38,6 +38,9 @@ object FitnessAgeWeek {
         return if (n % 2 == 1) s[n / 2] else (s[n / 2 - 1] + s[n / 2]) / 2.0
     }
 
+    /** Fork: how the diet factor is named when too few days were logged in Nutrition. */
+    const val DIET_MISSING_LABEL = "Diet quality (log meals in Nutrition on 3 of the 7 days)"
+
     /** Fewer readings than this in the week and a factor falls back to the last 7 days. */
     const val MIN_WEEK_READINGS = 3
 
@@ -83,6 +86,7 @@ object FitnessAgeWeek {
         vo2For: (List<DailyMetric>) -> Double?,
         regularityByDay: Map<String, Double>,
         extras: BodyExtras.Values?,
+        dietIndex: Double? = null,
     ): Built {
         val fallback = ArrayList<String>(); val missing = ArrayList<String>()
         fun <T> factor(label: String, has: (DailyMetric) -> Boolean, read: (List<DailyMetric>) -> T?): T? {
@@ -104,6 +108,8 @@ object FitnessAgeWeek {
             regularity = regularityByDay.filterKeys { it in from..to }.maxByOrNull { it.key }?.value
             if (regularity == null) missing.add("Sleep regularity") else fallback.add("Sleep regularity")
         }
+        // Fork: the week's Nutrition Index. Named when missing so the card says why diet isn't counted.
+        if (dietIndex == null) missing.add(DIET_MISSING_LABEL)
         val inputs = VitalityEngine.Inputs(
             chronoAge = age,
             restingHR = rhr,
@@ -117,6 +123,7 @@ object FitnessAgeWeek {
             vo2max = vo2,
             expectedVO2max = FitnessAgeEngine.expectedVO2max(age, sex),
             extras = extras,
+            dietIndex = dietIndex,
         )
         return Built(inputs, fallback, missing)
     }

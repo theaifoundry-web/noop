@@ -1248,7 +1248,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // moves the complete raw-input fingerprint, so skip the heavy 21-day rescore when every scoring stream is unchanged
                 // since the last COMPLETED run. Mirrors the Swift analyzeRecent(force:false) gate; the watermark
                 // advances only on success (below), so an interrupted run can never hide unscored data.
-                val analyzeFp = repository.analysisFingerprint()
+                // Fork: the scoring-model tag rides on the fingerprint, so an update that changes how Charge or
+                // the sleep regularity are scored rescores the recent 21 days once, instead of leaving the old
+                // numbers on screen until the next strap sync.
+                val analyzeFp = repository.analysisFingerprint() + "|model=charge-v2-dec2026"
                 // #1538: attribute the tick that is about to run. An idle-tick pass previously emitted NO
                 // trigger line at all — a "re-score: done" with nothing before it — so a strap log could not
                 // be read by pairing trigger->done, and a stalled background pass was easy to misattribute to

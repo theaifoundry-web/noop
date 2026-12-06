@@ -119,7 +119,7 @@ object RecoveryScorerTrace {
         // Resting-HR z, computed up front so the saturation guard can read the HRV<->RHR coupling before
         // the HRV term is built. null when there is no RHR baseline. Numerically identical to the z
         // recovery() builds for the RHR term (same expression, same inputs).
-        val rhrZForGuard: Double? = rhrB?.let { RecoveryScorer.zScore(it.baseline, rhr, it.spread) }
+        val rhrZForGuard: Double? = rhrB?.let { RecoveryScorer.rhrTermZ(rhr, it.baseline, it.spread) }
 
         // L9: every WEIGHT / SCALE / centre constant goes through r2() too (not just the z-scores), so a
         // future non-round weight (e.g. 0.333) renders identically on Swift and Kotlin and the parity
@@ -128,7 +128,7 @@ object RecoveryScorerTrace {
         // This is the RAW z, exactly as recovery() scores it: the parasympathetic-saturation easing is
         // detected and reported below but NOT applied, so the trace's HRV term matches the scored one.
         // NOTE: the HRV term is always terms[0]; the counterfactual below relies on that.
-        val hrvZRaw = RecoveryScorer.zScore(hrv, hrvBaseline.baseline, hrvBaseline.spread)
+        val hrvZRaw = RecoveryScorer.hrvTermZ(hrv, hrvBaseline.baseline, hrvBaseline.spread)
         val sat = RecoveryScorer.parasympatheticSaturation(hrvZ = hrvZRaw, rhrZ = rhrZForGuard)
         terms.add(hrvZRaw to RecoveryScorer.wHRV)
         lines.add("charge term hrv z=${r2(hrvZRaw)} w=${r2(RecoveryScorer.wHRV)} (higher HRV is better)")
@@ -183,7 +183,7 @@ object RecoveryScorerTrace {
         // Renormalization: total surviving weight and the weighted composite z, the SAME math recovery(...)
         // runs to produce the logistic input.
         val totalWeight = terms.sumOf { it.second }
-        val compositeZ = if (totalWeight > 0.0) terms.sumOf { it.first.coerceIn(-RecoveryScorer.termZCap, RecoveryScorer.termZCap) * it.second } / totalWeight else 0.0
+        val compositeZ = if (totalWeight > 0.0) terms.sumOf { RecoveryScorer.softCap(it.first) * it.second } / totalWeight else 0.0
         lines.add(
             "charge renorm totalWeight=${r2(totalWeight)} compositeZ=${r2(compositeZ)} " +
                 "(z = sum(z*w)/sum(w))",
@@ -212,7 +212,7 @@ object RecoveryScorerTrace {
         // so the delta is exact, not estimated. Mirrors the Swift trace line exactly.
         if (sat.active && score != null && totalWeight > 0.0) {
             val easedZ = terms.withIndex()
-                .sumOf { (i, t) -> (if (i == 0) sat.easedHrvZ else t.first).coerceIn(-RecoveryScorer.termZCap, RecoveryScorer.termZCap) * t.second } / totalWeight
+                .sumOf { (i, t) -> RecoveryScorer.softCap(if (i == 0) sat.easedHrvZ else t.first) * t.second } / totalWeight
             val wouldBe = RecoveryScorer.logisticScore(easedZ)
             lines.add(
                 "charge saturation active hrvZraw=${r2(hrvZRaw)} rhrZ=${r2(rhrZForGuard ?: 0.0)} " +

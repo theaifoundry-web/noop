@@ -53,7 +53,7 @@ object CoachHealthContext {
         runCatching {
             // Fork: the SAME weekly number the app shows (FitnessAgeLive), the stored weekly value only as a fallback,
             // so the coach never quotes a different Fitness Age from the screen next to it.
-            val fa = runCatching { com.noop.ui.FitnessAgeLive.load(repo, activeStrapId, days, profile) }.getOrNull()
+            val fa = runCatching { com.noop.ui.FitnessAgeLive.load(repo, activeStrapId, days, profile, ctx) }.getOrNull()
             val bodyAge = fa?.result?.bodyAge ?: repo.latestMetricComputedUnion(activeStrapId, "body_age")?.value
             val contribs = fa?.contributions.orEmpty()
             if (bodyAge != null || contribs.isNotEmpty()) {

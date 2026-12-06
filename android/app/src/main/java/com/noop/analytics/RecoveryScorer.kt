@@ -3,9 +3,11 @@ package com.noop.analytics
 import com.noop.data.HrSample
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.tanh
 
 /*
  * RecoveryScorer.kt — resting HR during sleep + a transparent 0–100 recovery score
@@ -108,14 +110,43 @@ object RecoveryScorer {
      */
     const val wActivityBalance: Double = 0.05
 
-    /** Logistic spread: ±2 z-units ≈ full Red–Green band (15%–95%). */
-    const val logisticK: Double = 1.6
+    // ── Fork (Dec 2026): Charge recalibration ─────────────────────────────────────────────────────
+    //
+    // Before this, one rough night (HRV 20% under baseline, resting HR 8 bpm over, a 6 h night) read
+    // Charge 3. Three things stacked up:
+    //  1. A young baseline's spread sits at its floor (5 ms HRV, 2 bpm resting HR), about 6% of a
+    //     98 ms baseline. A 20% HRV dip then reads as -3 SD, an event that should come once in years,
+    //     and is pinned at the cap. Real night-to-night variation is much wider: nightly ln(RMSSD)
+    //     moves about 0.10-0.20 within a person (Plews 2012, Buchheit 2014, Nuuttila 2017 report
+    //     day-to-day CVs in that band), and sleeping resting HR moves about 5-8% (2-4 bpm).
+    //  2. Each driver was hard-clipped at 2.5 SD, so every bad driver hit the same wall and the
+    //     composite slid to the very bottom of the logistic.
+    //  3. The logistic slope (k = 1.6) mapped one composite SD to about 30 points. WHOOP's published
+    //     population average is 58 with most of a person's days in roughly a 35-80 band, which is
+    //     closer to k = 1.0 (one composite SD, about 0.8 z for correlated drivers, is ~19 points).
+    //
+    // Now: HRV is z-scored in the log domain (HRV is right-skewed) against max(personal spread, 0.15 ln),
+    // resting HR against max(personal spread, 7% of baseline), each driver is soft-limited with
+    // 3·tanh(z/3) (linear near 0, approaches ±3 smoothly) and k = 1.0 with z0 chosen so Z = 0 still
+    // reads 58. That rough night now reads in the mid-20s (red), a sick-day pattern (HRV -50%, resting
+    // HR +15, a broken night) reaches the low teens, and a strong night lands around 80.
 
-    /** Fork: per-driver z cap (see recovery()). 2.5 SD keeps the top of the scale at about 99. */
-    const val termZCap: Double = 2.5
+    /** Logistic spread. 1.0: one composite SD ≈ 19 Charge points around the middle (see above). */
+    const val logisticK: Double = 1.0
 
-    /** Logistic offset so Z=0 → 58%. */
-    const val logisticZ0: Double = -0.20
+    /** Fork: per-driver soft limit (see recovery()): z' = termZCap · tanh(z / termZCap). */
+    const val termZCap: Double = 3.0
+
+    /** Logistic offset so Z=0 → 58% (1 / (1 + e^-0.323) = 0.580). */
+    const val logisticZ0: Double = -0.323
+
+    /** Fork: the narrowest night-to-night HRV spread Charge scores against, in ln(ms). A personal spread
+     *  wider than this is used as is. 0.15 ≈ a 15% move is one SD. */
+    const val hrvLnSigmaFloor: Double = 0.15
+
+    /** Fork: the narrowest resting-HR SD Charge scores against, as a fraction of the baseline (7% of
+     *  49 bpm ≈ 3.4 bpm). A personal spread wider than this is used as is. */
+    const val rhrSigmaFloorFraction: Double = 0.07
 
     /** WHOOP-published population-average recovery (%). Cold-start fallback. */
     const val populationMean: Double = 58.0
@@ -124,11 +155,12 @@ object RecoveryScorer {
     const val bandRedMax: Double = 34.0
     const val bandYellowMax: Double = 67.0
 
-    /** Sleep-performance center ("good night" at ~85% efficiency). */
-    const val sleepPerfCenter: Double = 0.85
+    /** Sleep-performance center. Fork: 0.80, a typical Rest composite (WHOOP's average sleep performance
+     *  sits near 80%); 0.85 was an efficiency centre and read an ordinary night as a penalty. */
+    const val sleepPerfCenter: Double = 0.80
 
-    /** Sleep-performance scale (±2 z spans the normal range). */
-    const val sleepPerfScale: Double = 0.12
+    /** Sleep-performance scale. Fork: 0.15 (a 57% night is about -1.5 SD rather than -2.3). */
+    const val sleepPerfScale: Double = 0.15
 
     // ───────────────────────────────────────────────────────────────────────────────────────────
     // Parasympathetic-saturation guard (Charge): DETECTED AND LOGGED, NOT APPLIED
@@ -286,6 +318,29 @@ object RecoveryScorer {
     }
 
     /**
+     * Fork: the HRV term's z. Log domain, ln(hrv / mean), over max(personal relative spread,
+     * [hrvLnSigmaFloor]). Higher is better. Falls back to the linear [zScore] for a non-positive input.
+     * Every reader of the HRV term (score, trace, driver rows, saturation guard) goes through here.
+     */
+    internal fun hrvTermZ(hrv: Double, mean: Double, spread: Double): Double {
+        if (hrv <= 0.0 || mean <= 0.0) return zScore(hrv, mean, spread)
+        val personal = 1.253 * spread / mean
+        return ln(hrv / mean) / max(personal, hrvLnSigmaFloor)
+    }
+
+    /**
+     * Fork: the resting-HR term's z, (mean − rhr) / max(personal sigma, [rhrSigmaFloorFraction] × mean).
+     * Lower resting HR is better, so a positive value supports Charge.
+     */
+    internal fun rhrTermZ(rhr: Double, mean: Double, spread: Double): Double {
+        val sigma = max(max(1.253 * spread, rhrSigmaFloorFraction * mean), 1e-9)
+        return (mean - rhr) / sigma
+    }
+
+    /** Fork: the per-driver soft limit, linear near zero and approaching ±[termZCap]. */
+    internal fun softCap(z: Double): Double = termZCap * tanh(z / termZCap)
+
+    /**
      * Z-score + logistic recovery score in [0, 100]. APPROXIMATE.
      *
      * Returns null when the HRV baseline (dominant driver) is not yet usable, or
@@ -353,10 +408,10 @@ object RecoveryScorer {
         // signature is still detected and reported out-of-band (Charge trace + RecoveryDrivers verdict)
         // so real firings can be counted first. See the header above for why, and swap in
         // parasympatheticSaturation(hrvZ, rhrZ).easedHrvZ here to enable it.
-        terms.add(zScore(hrv, hrvB.mean, hrvB.spread) to wHRV)
-        // RHR term: lower is better → (μ − x) / σ.
+        terms.add(hrvTermZ(hrv, hrvB.mean, hrvB.spread) to wHRV)
+        // RHR term: lower is better → (μ − x) / σ, σ floored at a share of the baseline.
         rhrBaseline?.let { b ->
-            terms.add(zScore(b.mean, rhr, b.spread) to wRHR)
+            terms.add(rhrTermZ(rhr, b.mean, b.spread) to wRHR)
         }
         // Resp term: lower is better, optional.
         if (resp != null && respBaseline != null) {
@@ -390,10 +445,9 @@ object RecoveryScorer {
         val totalWeight = terms.sumOf { it.second }
         if (totalWeight <= 0.0) return null
 
-        // Fork: each driver's z is winsorised at ±[termZCap] before weighting. A young baseline has a
-        // tiny spread, so one good HRV night could read as z = +5 and pin Charge at 100, which no real
-        // body is. With the cap the logistic tops out near 99 and bottoms near 2.
-        val z = terms.sumOf { it.first.coerceIn(-termZCap, termZCap) * it.second } / totalWeight
+        // Fork: each driver's z is soft-limited (softCap) before weighting, so one extreme driver cannot
+        // pin Charge at either end. The scale then runs from about 6 to about 96.
+        val z = terms.sumOf { softCap(it.first) * it.second } / totalWeight
         return logisticScore(z)
     }
 

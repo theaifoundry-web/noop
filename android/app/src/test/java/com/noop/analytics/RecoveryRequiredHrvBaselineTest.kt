@@ -118,6 +118,7 @@ class RecoveryRequiredHrvBaselineTest {
             hrvBaseline = hrvB, rhrBaseline = null, respBaseline = null,
             sleepPerf = 0.85,
         )
-        assertEquals(57.932425214874954, scored!!, 1e-12)
+        // Fork (Dec 2026): re-pinned after the Android-only Charge recalibration (was the Swift 57.932425214874954).
+        assertEquals(59.72779764294247, scored!!, 1e-12)
     }
 }

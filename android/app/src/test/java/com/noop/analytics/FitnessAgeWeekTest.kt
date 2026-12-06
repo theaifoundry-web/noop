@@ -54,7 +54,8 @@ class FitnessAgeWeekTest {
 
     private fun build(week: List<DailyMetric>, recent: List<DailyMetric>, reg: Map<String, Double> = emptyMap()) =
         FitnessAgeWeek.build(week, recent, d("2026-11-28"), d("2026-11-30"), 26.0, "male", 24.0,
-            vo2For = { days -> if (days.any { it.restingHr != null }) 45.0 else null }, regularityByDay = reg, extras = null)
+            vo2For = { days -> if (days.any { it.restingHr != null }) 45.0 else null }, regularityByDay = reg, extras = null,
+            dietIndex = 50.0)
 
     @Test fun aThinWeekUsesTheLastSevenDays_andNamesThem() {
         // The week has one HRV night only; the last 7 days have four.
@@ -90,6 +91,14 @@ class FitnessAgeWeekTest {
         assertEquals(55.0, b.inputs.restingHR!!, 1e-9)
         assertTrue(b.fromLastSevenDays.isEmpty())
         assertTrue(b.missing.isEmpty())
+    }
+
+    @Test fun noNutritionIndexNamesDietAsNotCounted() {
+        val week = (22..28).map { row("2026-11-$it") }
+        val b = FitnessAgeWeek.build(week, week, d("2026-11-28"), d("2026-11-30"), 26.0, "male", 24.0,
+            vo2For = { 45.0 }, regularityByDay = mapOf("2026-11-27" to 0.3), extras = null)
+        assertEquals(listOf(FitnessAgeWeek.DIET_MISSING_LABEL), b.missing)
+        assertNull(b.inputs.dietIndex)
     }
 
     @Test fun lastSevenDaysEndsToday() {

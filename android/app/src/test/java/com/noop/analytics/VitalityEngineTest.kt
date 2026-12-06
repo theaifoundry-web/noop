@@ -92,8 +92,9 @@ class VitalityEngineTest {
         fun ln(b: Double) = VitalityEngine.contributions(VitalityEngine.Inputs(chronoAge = 40.0, bmi = b)).first { it.key == "bmi" }.lnHazard
         assertEquals(0.0, ln(22.0), 1e-9)
         assertEquals(0.0, ln(25.0), 1e-9)
-        assertEquals(0.27, ln(30.0), 1e-9)
-        assertEquals(0.81, ln(45.0), 1e-9) // capped at 40
+        // Fork (Dec 2026): GBMC 2016 category hazards joined at their midpoints.
+        assertEquals(0.1823 + (0.3716 - 0.1823) * (30.0 - 28.75) / (32.5 - 28.75), ln(30.0), 1e-9)
+        assertEquals(0.8082, ln(45.0), 1e-9) // held at the 40 value
         assertTrue(VitalityEngine.contributions(VitalityEngine.Inputs(chronoAge = 40.0)).none { it.key == "bmi" })
     }
 

@@ -83,33 +83,33 @@ class RecoveryOptionalBaselineUsableTest {
             }
         }
         assertEquals(625, cases)
-        // Compiled original Swift stdout; exact Double bits, shared with the Swift regression.
+        // Fork (Dec 2026): re-pinned from Kotlin after the Android-only Charge recalibration (was the Swift stdout).
         assertEquals("""
-            nil/nil|4051b9be0a68921e
-            nil/calibrating|4051b9be0a68921e
-            nil/provisional|405119a83eb9de93
-            nil/trusted|405119a83eb9de93
-            nil/stale|4051b9be0a68921e
-            calibrating/nil|4051b9be0a68921e
-            calibrating/calibrating|4051b9be0a68921e
-            calibrating/provisional|405119a83eb9de93
-            calibrating/trusted|405119a83eb9de93
-            calibrating/stale|4051b9be0a68921e
-            provisional/nil|4051e5d635c94772
-            provisional/calibrating|4051e5d635c94772
-            provisional/provisional|40514d26488c9eb1
-            provisional/trusted|40514d26488c9eb1
-            provisional/stale|4051e5d635c94772
-            trusted/nil|4051e5d635c94772
-            trusted/calibrating|4051e5d635c94772
-            trusted/provisional|40514d26488c9eb1
-            trusted/trusted|40514d26488c9eb1
-            trusted/stale|4051e5d635c94772
-            stale/nil|4051b9be0a68921e
-            stale/calibrating|4051b9be0a68921e
-            stale/provisional|405119a83eb9de93
-            stale/trusted|405119a83eb9de93
-            stale/stale|4051b9be0a68921e
+            nil/nil|4050c81f53361339
+            nil/calibrating|4050c81f53361339
+            nil/provisional|40506017422b2519
+            nil/trusted|40506017422b2519
+            nil/stale|4050c81f53361339
+            calibrating/nil|4050c81f53361339
+            calibrating/calibrating|4050c81f53361339
+            calibrating/provisional|40506017422b2519
+            calibrating/trusted|40506017422b2519
+            calibrating/stale|4050c81f53361339
+            provisional/nil|4050e2306985a81a
+            provisional/calibrating|4050e2306985a81a
+            provisional/provisional|40507e5643458ff5
+            provisional/trusted|40507e5643458ff5
+            provisional/stale|4050e2306985a81a
+            trusted/nil|4050e2306985a81a
+            trusted/calibrating|4050e2306985a81a
+            trusted/provisional|40507e5643458ff5
+            trusted/trusted|40507e5643458ff5
+            trusted/stale|4050e2306985a81a
+            stale/nil|4050c81f53361339
+            stale/calibrating|4050c81f53361339
+            stale/provisional|40506017422b2519
+            stale/trusted|40506017422b2519
+            stale/stale|4050c81f53361339
         """.trimIndent(), oracleLines.joinToString("\n"))
         assertNotEquals(optionalChargeFixture(null)?.toRawBits(),
             optionalChargeFixture(optionalBaselineFixture(16.0, 2.0))?.toRawBits())

@@ -43,17 +43,23 @@ class WorkoutZoneGoalTest {
             pausedDurationMs = pausedDurationMs, nowMs = start + nowOffsetS * 1000,
         )
 
-    /** The reported bug: a steady Zone 2 heart rate only produces a sample when the value changes, every
-     *  few seconds. The old median-capped accounting credited each gap as ~1 s, so 30 min showed as ~12. */
+    /** The reported bug: a steady Zone 2 heart rate only produces a sample when the value changes, so the
+     *  live stream mixes 1 s gaps with longer ones. The old median-capped accounting credited every long gap
+     *  as the (1 s) median, so 30 min held in Zone 2 showed as about 11 min. */
     @Test
     fun sparseSteadyZone2CountsTheWholeSession() {
-        val samples = series(0, 1800, 130, everyS = 5)   // a sample every 5 s for 30 min
+        // Gaps of 1, 1, 1 then 8 s, repeated for 30 min, all in Zone 2.
+        val samples = ArrayList<HrSample>()
+        var t = 0L
+        val gaps = longArrayOf(1, 1, 1, 8)
+        var i = 0
+        while (t < 1800) { samples.add(s(t, 130)); t += gaps[i++ % gaps.size] }
         val time = live(samples, nowOffsetS = 1800)
         assertEquals(1800L, time.secondsInZone(2))
         assertEquals(1800L, time.total)
-        // And the old helper shows why the screen lagged: it counted a fifth of it.
+        // And the old helper shows why the screen lagged: it counted little more than a third of it.
         val old = HrZones.timeInZone(samples, zoneSet).secondsInZone(2)
-        assertTrue("old accounting undercounted: $old", old < 400.0)
+        assertTrue("old accounting undercounted: $old", old < 800.0)
     }
 
     @Test

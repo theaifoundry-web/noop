@@ -193,7 +193,8 @@ object WorkoutZoneGoal {
             )
             var k = 0
             while (left > 0 && k < order.size) {
-                if (ms[order[k]] > 0L) { secs[order[k]] += 1; left-- }
+                val idx = order[k]
+                if (ms[idx] > 0L) { secs[idx] = secs[idx] + 1L; left-- }
                 k++
                 if (k == order.size && left > 0) k = 0
             }

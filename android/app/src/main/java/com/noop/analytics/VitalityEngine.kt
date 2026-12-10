@@ -14,7 +14,11 @@ import kotlin.math.abs
 object VitalityEngine {
 
     private const val lnHazardPerYear = 0.6931471805599453 / 8.0   // ln(2)/8 ≈ 0.0866
-    private const val overlapShrink = 0.75
+    /** Fork (Dec 2026): 0.85, up from 0.75. The heavier shrink was for three overlapping cardiovascular
+     *  inputs (resting HR, HRV and cardio fitness all measure much the same thing). With resting HR and HRV
+     *  no longer counted, the remaining factors (cardio fitness, body size, sleep, steps, diet) overlap far
+     *  less, so less is taken off the sum. */
+    const val overlapShrink = 0.85
     /** Fork: reference timing-regularity credit and log-hazard per unit of it, see [contributions]. */
     const val REGULARITY_REFERENCE = 0.5
     const val REGULARITY_LN_PER_UNIT = 0.30
@@ -94,10 +98,11 @@ object VitalityEngine {
      *  Conservative published per-unit hazard ratios — see the Swift file for citations. */
     fun contributions(inputs: Inputs): List<Contribution> {
         val out = ArrayList<Contribution>()
-        inputs.restingHR?.let {
-            val rhr = if (inputs.restingHRIsSleeping) FitnessAgeEngine.seatedEquivalentRhr(it) else it
-            out.add(Contribution("rhr", "Resting heart rate", ((rhr - 65) / 10) * 0.100))
-        }
+        // Fork (Dec 2026): resting heart rate and HRV are no longer Fitness Age factors. Both swing night to
+        // night with sleep, stress, alcohol and illness, so they made a "fitness" age move with last week's
+        // recovery, and they double-counted cardio fitness, which is already estimated partly from resting
+        // HR. They stay in Charge, where day-to-day change is the point. [Inputs.restingHR] and
+        // [Inputs.rmssd] are still accepted so callers need not change, and are ignored here.
         val vo2 = inputs.vo2max; val exp = inputs.expectedVO2max
         if (vo2 != null && exp != null && exp > 0) {
             out.add(Contribution("vo2max", "Cardio fitness", ((exp - vo2) / 3.5).coerceIn(-4.0, 4.0) * 0.130))
@@ -115,10 +120,6 @@ object VitalityEngine {
             out.add(Contribution("consistency", "Sleep regularity", (REGULARITY_REFERENCE - timing.coerceIn(0.0, 1.0)) * REGULARITY_LN_PER_UNIT))
         } else inputs.sleepConsistency?.let {
             out.add(Contribution("consistency", "Sleep regularity", (0.75 - it.coerceIn(0.0, 1.0)) * 0.450))
-        }
-        val h = inputs.rmssd; val norm = inputs.rmssdNorm
-        if (h != null && norm != null && norm > 0) {
-            out.add(Contribution("hrv", "Heart-rate variability", ((norm - h) / norm).coerceIn(-1.0, 1.0) * 0.160))
         }
         inputs.steps?.let {
             val deficit = (7000 - it.coerceIn(0.0, 11000.0)) / 1000

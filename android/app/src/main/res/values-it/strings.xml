@@ -2596,6 +2596,8 @@
     <string name="workout_pill_return_to_workout">Torna al tuo allenamento di %1$s</string>
     <string name="workout_zones_time_title">Tempo nelle zone</string>
     <string name="workout_zone_goal_set">Imposta obiettivo</string>
+    <string name="workout_zone_time_below_z1">Sotto Z1</string>
+    <string name="workout_zone_time_no_hr">No FC</string>
     <string name="workout_zone_goal_edit">Modifica obiettivo</string>
     <string name="workout_zone_goal_title">Obiettivo zona %1$d</string>
     <string name="workout_zone_goal_left">Mancano %1$s</string>

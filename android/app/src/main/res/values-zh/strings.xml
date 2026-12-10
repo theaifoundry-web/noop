@@ -2520,6 +2520,8 @@
     <string name="workout_pill_return_to_workout">返回你的%1$s锻炼</string>
     <string name="workout_zones_time_title">各心率区时间</string>
     <string name="workout_zone_goal_set">设定目标</string>
+    <string name="workout_zone_time_below_z1">低于 Z1</string>
+    <string name="workout_zone_time_no_hr">无心率</string>
     <string name="workout_zone_goal_edit">编辑目标</string>
     <string name="workout_zone_goal_title">心率区 %1$d 目标</string>
     <string name="workout_zone_goal_left">还剩 %1$s</string>

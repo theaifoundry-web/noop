@@ -32,8 +32,9 @@ class ActiveWorkoutPersistenceTest {
         liveStrain: Double = 8.4,
         pausedAtMs: Long? = null,
         pausedDurationMs: Long = 0L,
+        pauses: List<WorkoutPauseSpan> = emptyList(),
     ) = ActiveWorkoutPersistence.Snapshot(
-        startMs, sportName, deviceId, samples, avgHr, peakHr, liveStrain, pausedAtMs, pausedDurationMs,
+        startMs, sportName, deviceId, samples, avgHr, peakHr, liveStrain, pausedAtMs, pausedDurationMs, pauses,
     )
 
     /** A valid 7-field header for [startMs]/[deviceId] with zeroed stats and no samples. */
@@ -44,7 +45,13 @@ class ActiveWorkoutPersistenceTest {
 
     @Test
     fun encodeDecode_roundTripsEveryField() {
-        val original = snapshot(pausedAtMs = 1_700_000_120_000L, pausedDurationMs = 45_000L)
+        val original = snapshot(
+            pausedAtMs = 1_700_000_120_000L, pausedDurationMs = 45_000L,
+            pauses = listOf(
+                WorkoutPauseSpan(1_700_000_010_000L, 1_700_000_040_000L),
+                WorkoutPauseSpan(1_700_000_070_000L, 1_700_000_085_000L),
+            ),
+        )
         val decoded = ActiveWorkoutPersistence.decode(ActiveWorkoutPersistence.encode(original))
         assertNotNull(decoded)
         decoded!!
@@ -57,6 +64,23 @@ class ActiveWorkoutPersistenceTest {
         assertEquals(original.samples, decoded.samples)
         assertEquals(original.pausedAtMs, decoded.pausedAtMs)
         assertEquals(original.pausedDurationMs, decoded.pausedDurationMs)
+        assertEquals(original.pauses, decoded.pauses)
+    }
+
+    @Test
+    fun decode_olderSnapshotWithoutPauseSpans_hasNone() {
+        val raw = header() + "${fs}0${fs}45000"
+        val decoded = ActiveWorkoutPersistence.decode(raw)
+        assertNotNull(decoded)
+        assertEquals(45_000L, decoded!!.pausedDurationMs)
+        assertEquals(emptyList<WorkoutPauseSpan>(), decoded.pauses)
+    }
+
+    @Test
+    fun decode_skipsMalformedPauseSpans() {
+        val raw = header() + "${fs}0${fs}30000${fs}10-40;junk;50-45;60-90"
+        val decoded = ActiveWorkoutPersistence.decode(raw)!!
+        assertEquals(listOf(WorkoutPauseSpan(10, 40), WorkoutPauseSpan(60, 90)), decoded.pauses)
     }
 
     @Test

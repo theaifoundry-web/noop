@@ -2624,6 +2624,8 @@
     <string name="workout_pill_return_to_workout">Wróć do treningu: %1$s</string>
     <string name="workout_zones_time_title">Czas w strefach</string>
     <string name="workout_zone_goal_set">Ustaw cel</string>
+    <string name="workout_zone_time_below_z1">Poniżej Z1</string>
+    <string name="workout_zone_time_no_hr">Brak HR</string>
     <string name="workout_zone_goal_edit">Edytuj cel</string>
     <string name="workout_zone_goal_title">Cel: strefa %1$d</string>
     <string name="workout_zone_goal_left">Zostało %1$s</string>

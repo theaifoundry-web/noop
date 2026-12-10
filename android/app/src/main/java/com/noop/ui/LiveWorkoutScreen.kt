@@ -205,7 +205,10 @@ fun LiveWorkoutScreen(vm: AppViewModel, onClose: () -> Unit) {
             // Time in each zone + the optional zone goal ("30 min of Zone 2") with what is left of it.
             // Resolved through WorkoutZoneGoal, the same funnel the goal-reached buzz reads.
             val zoneGoal by vm.zoneGoal.collectAsStateWithLifecycle()
-            val timeInZone = remember(w.samples, zoneSet) { WorkoutZoneGoal.timeInZone(w.samples, zoneSet) }
+            // Accounted against the SAME nowMs as the TIME hero above, so the rows always sum to it. Resolved
+            // every tick, not only when a sample lands: a steady heart rate adds no sample, yet its zone
+            // keeps earning time.
+            val timeInZone = remember(w, zoneSet, nowMs) { vm.liveZoneTime(w, nowMs) }
             var showGoalEditor by remember { mutableStateOf(false) }
             ZoneTimeSection(
                 timeInZone = timeInZone,
@@ -483,7 +486,7 @@ private fun zoneName(zone: Int): String = when (zone) {
  */
 @Composable
 private fun ZoneTimeSection(
-    timeInZone: com.noop.analytics.TimeInZone,
+    timeInZone: LiveZoneTime,
     currentZone: Int,
     goal: ZoneGoal?,
     onEditGoal: () -> Unit,
@@ -535,39 +538,75 @@ private fun ZoneTimeSection(
             }
         }
 
-        // One row per zone: chip, a bar scaled to the longest zone so far, and the time.
-        val longest = (1..5).maxOf { timeInZone.secondsInZone(it) }.coerceAtLeast(1.0)
+        // One row per zone, then "below Zone 1" (and "no heart rate" when there was any), so the rows add up
+        // to the TIME hero. Each row: label, a bar scaled to the longest row so far, and the time.
+        val longest = maxOf(
+            (1..5).maxOf { timeInZone.secondsInZone(it) }, timeInZone.belowZone1, timeInZone.noReading,
+        ).coerceAtLeast(1L).toDouble()
         (5 downTo 1).forEach { z ->
-            val secs = timeInZone.secondsInZone(z)
-            val color = Palette.hrZoneColor(z)
             val emphasised = z == currentZone || z == goal?.zone
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Metrics.space10),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    uiString(R.string.l10n_live_workout_screen_z_z_d3991a28, z),
-                    style = NoopType.captionNumber,
-                    color = if (emphasised) color else Palette.textSecondary,
-                    modifier = Modifier.width(28.dp),
-                )
-                Box(Modifier.weight(1f)) {
-                    ProgressTrack(
-                        fraction = (secs / longest).toFloat(),
-                        color = if (emphasised) color else color.copy(alpha = 0.6f),
-                        height = 6.dp,
-                    )
-                }
-                Text(
-                    elapsedClock(secs.toLong()),
-                    style = NoopType.captionNumber,
-                    color = if (emphasised) Palette.textPrimary else Palette.textSecondary,
-                    modifier = Modifier.width(56.dp),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                )
-            }
+            ZoneTimeRow(
+                label = uiString(R.string.l10n_live_workout_screen_z_z_d3991a28, z),
+                seconds = timeInZone.secondsInZone(z),
+                longest = longest,
+                color = Palette.hrZoneColor(z),
+                emphasised = emphasised,
+            )
         }
+        ZoneTimeRow(
+            label = uiString(R.string.workout_zone_time_below_z1),
+            seconds = timeInZone.belowZone1,
+            longest = longest,
+            color = Palette.effortColor,
+            emphasised = currentZone == 0,
+        )
+        if (timeInZone.noReading > 0L) {
+            ZoneTimeRow(
+                label = uiString(R.string.workout_zone_time_no_hr),
+                seconds = timeInZone.noReading,
+                longest = longest,
+                color = Palette.textSecondary,
+                emphasised = false,
+            )
+        }
+    }
+}
+
+/** One time-in-zone row: label, a bar scaled against [longest], and the time as a clock. */
+@Composable
+private fun ZoneTimeRow(
+    label: String,
+    seconds: Long,
+    longest: Double,
+    color: androidx.compose.ui.graphics.Color,
+    emphasised: Boolean,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Metrics.space10),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(
+            label,
+            style = NoopType.captionNumber,
+            color = if (emphasised) color else Palette.textSecondary,
+            maxLines = 1,
+            modifier = Modifier.width(64.dp),
+        )
+        Box(Modifier.weight(1f)) {
+            ProgressTrack(
+                fraction = (seconds / longest).toFloat(),
+                color = if (emphasised) color else color.copy(alpha = 0.6f),
+                height = 6.dp,
+            )
+        }
+        Text(
+            elapsedClock(seconds),
+            style = NoopType.captionNumber,
+            color = if (emphasised) Palette.textPrimary else Palette.textSecondary,
+            modifier = Modifier.width(56.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+        )
     }
 }
 

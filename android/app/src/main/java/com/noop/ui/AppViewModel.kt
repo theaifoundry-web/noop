@@ -1574,6 +1574,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val peakHr: Int = 0,
         val pausedAtMs: Long? = null,
         val pausedDurationMs: Long = 0L,
+        /** The completed pauses themselves, so live time-in-zone can leave paused time out exactly
+         *  ([WorkoutZoneGoal.liveTimeInZone]). Their sum is [pausedDurationMs] for a session recorded with
+         *  this build; a session restored from an older snapshot or from [GpsSession] may carry fewer. */
+        val pauses: List<WorkoutPauseSpan> = emptyList(),
     )
 
     private val _activeWorkout = MutableStateFlow<ActiveWorkout?>(null)
@@ -1589,7 +1593,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val workoutViewShown: StateFlow<Boolean> = _workoutViewShown.asStateFlow()
 
     /** Show the live-workout view. Ignored when nothing is recording, so it can never open empty. */
-    fun showWorkoutView() { if (_activeWorkout.value != null) _workoutViewShown.value = true }
+    fun showWorkoutView() {
+        if (_activeWorkout.value != null) {
+            _workoutViewShown.value = true
+            ensureZoneGoalTicker()
+        }
+    }
 
     /** Hide the live-workout view. The workout itself keeps recording; only End or Delete stop it. */
     fun hideWorkoutView() { _workoutViewShown.value = false }
@@ -1612,8 +1621,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         WorkoutZoneGoalPrefs.save(appContext, goal)
         val w = _activeWorkout.value
         if (goal != null && w != null) {
-            val time = WorkoutZoneGoal.timeInZone(w.samples, profileStore.hrZoneSet)
+            val time = liveZoneTime(w, System.currentTimeMillis())
             if (WorkoutZoneGoal.progress(time, goal).reached) zoneGoalReachedKey = zoneGoalKey(w, goal)
+            ensureZoneGoalTicker()
+        }
+    }
+
+    /** Live time in zone for [w] up to [nowMs], through the one resolver the screen also reads. */
+    fun liveZoneTime(w: ActiveWorkout, nowMs: Long): LiveZoneTime =
+        WorkoutZoneGoal.liveTimeInZone(
+            samples = w.samples, zoneSet = profileStore.hrZoneSet,
+            startMs = w.startMs, nowMs = nowMs,
+            pausedAtMs = w.pausedAtMs, pausedDurationMs = w.pausedDurationMs, pauses = w.pauses,
+        )
+
+    /** Re-checks the zone goal every few seconds while a workout runs. Samples alone are not enough:
+     *  a steady heart rate produces no new sample, yet the clock (and so the goal) keeps moving.
+     *  Started only from user actions (start, show, pause, goal set), never from construction, so the
+     *  JVM field-init order [captureWorkoutSample] documents cannot orphan it. Ends with the workout. */
+    private var zoneGoalTicker: Job? = null
+
+    private fun ensureZoneGoalTicker() {
+        if (zoneGoalTicker?.isActive == true) return
+        zoneGoalTicker = viewModelScope.launch {
+            while (true) {
+                delay(5_000)
+                val w = _activeWorkout.value ?: break
+                if (w.pausedAtMs == null) checkZoneGoal(w)
+            }
         }
     }
 
@@ -1625,7 +1660,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val goal = _zoneGoal?.value ?: return
         val key = zoneGoalKey(w, goal)
         if (zoneGoalReachedKey == key) return
-        val time = WorkoutZoneGoal.timeInZone(w.samples, profileStore.hrZoneSet)
+        val time = liveZoneTime(w, System.currentTimeMillis())
         if (WorkoutZoneGoal.progress(time, goal).reached) {
             zoneGoalReachedKey = key
             buzz(2, HapticPrefs.WORKOUT)
@@ -1691,6 +1726,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _lastWorkout.value = null
         val startMs = System.currentTimeMillis()
         _activeWorkout.value = ActiveWorkout(startMs = startMs, sport = sport, gpsEnabled = gpsEnabled)
+        ensureZoneGoalTicker()
         buzz(1, HapticPrefs.WORKOUT)
         // Workouts & GPS test mode (Test Centre): one session-start line tagged .workouts. Zero-cost when off.
         emitWorkoutsTrace {
@@ -1731,6 +1767,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     liveStrain = w.liveStrain,
                     pausedAtMs = w.pausedAtMs,
                     pausedDurationMs = w.pausedDurationMs,
+                    pauses = w.pauses,
                 ),
             )
         }
@@ -1783,7 +1820,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _activeWorkout.value = ActiveWorkout(
             startMs = snap.startMs, sport = sport, gpsEnabled = false,
             samples = snap.samples, avgHr = snap.avgHr, peakHr = snap.peakHr, liveStrain = snap.liveStrain,
-            pausedAtMs = snap.pausedAtMs, pausedDurationMs = snap.pausedDurationMs,
+            pausedAtMs = snap.pausedAtMs, pausedDurationMs = snap.pausedDurationMs, pauses = snap.pauses,
         )
         startWorkoutService()
         // Realtime hold: taken by the init block below [realtimeWanters] (JVM field-init order).
@@ -1797,9 +1834,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             w.copy(pausedAtMs = now)
         } else {
             if (w.gpsEnabled) GpsSession.resume()
-            w.copy(pausedAtMs = null, pausedDurationMs = w.pausedDurationMs + (now - w.pausedAtMs))
+            w.copy(
+                pausedAtMs = null, pausedDurationMs = w.pausedDurationMs + (now - w.pausedAtMs),
+                pauses = w.pauses + WorkoutPauseSpan(w.pausedAtMs, now),
+            )
         }
         _activeWorkout.value = updated
+        ensureZoneGoalTicker()
         persistNonGpsWorkout(updated)
     }
 

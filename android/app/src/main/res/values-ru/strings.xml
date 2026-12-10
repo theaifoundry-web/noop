@@ -2458,6 +2458,8 @@
     <string name="workout_pill_return_to_workout">Вернуться к тренировке: %1$s</string>
     <string name="workout_zones_time_title">Время в зонах</string>
     <string name="workout_zone_goal_set">Задать цель</string>
+    <string name="workout_zone_time_below_z1">Ниже Z1</string>
+    <string name="workout_zone_time_no_hr">Нет ЧСС</string>
     <string name="workout_zone_goal_edit">Изменить цель</string>
     <string name="workout_zone_goal_title">Цель: зона %1$d</string>
     <string name="workout_zone_goal_left">Осталось %1$s</string>

@@ -71,6 +71,9 @@ object ActiveWorkoutPersistence {
         val liveStrain: Double,
         val pausedAtMs: Long? = null,
         val pausedDurationMs: Long = 0L,
+        /** Completed pauses, for live time-in-zone. Header field 9, written as `start-end` pairs joined by
+         *  `;`. Absent from older snapshots, which decode to an empty list. */
+        val pauses: List<WorkoutPauseSpan> = emptyList(),
     )
 
     /** Encode a snapshot to the compact line format. */
@@ -87,7 +90,8 @@ object ActiveWorkoutPersistence {
             .append(sanitize(s.sportName)).append(FIELD)
             .append(sanitize(s.deviceId)).append(FIELD)
             .append(s.pausedAtMs ?: 0L).append(FIELD)
-            .append(s.pausedDurationMs)
+            .append(s.pausedDurationMs).append(FIELD)
+            .append(s.pauses.joinToString(";") { "${it.startMs}-${it.endMs}" })
         for (hr in s.samples) {
             sb.append(LINE).append(hr.ts).append(',').append(hr.bpm)
         }
@@ -131,7 +135,21 @@ object ActiveWorkoutPersistence {
             liveStrain = if (liveStrain.isFinite()) liveStrain.coerceAtLeast(0.0) else 0.0,
             pausedAtMs = header.getOrNull(7)?.toLongOrNull()?.takeIf { it > 0L },
             pausedDurationMs = header.getOrNull(8)?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L,
+            pauses = decodePauses(header.getOrNull(9)),
         )
+    }
+
+    /** Parse header field 9. A malformed pair is skipped, never fatal: the spans only refine live
+     *  time-in-zone, and [WorkoutZoneGoal.liveTimeInZone] already copes with missing ones. */
+    private fun decodePauses(raw: String?): List<WorkoutPauseSpan> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.split(';').mapNotNull { pair ->
+            val parts = pair.split('-')
+            if (parts.size != 2) return@mapNotNull null
+            val a = parts[0].toLongOrNull() ?: return@mapNotNull null
+            val b = parts[1].toLongOrNull() ?: return@mapNotNull null
+            if (a <= 0L || b <= a) null else WorkoutPauseSpan(a, b)
+        }
     }
 
     /** Strip the two structural delimiters from a free-text field so it can't corrupt the framing. */

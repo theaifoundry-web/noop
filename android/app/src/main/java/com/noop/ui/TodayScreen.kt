@@ -320,6 +320,8 @@ fun TodayScreen(
     onOpenSleep: () -> Unit = {},
     // Fork: the Cerebral score replaces Rest in the hero; tapping it opens the Cerebral tab.
     onOpenCerebral: () -> Unit = {},
+    // Fork: the Nutrition ring (when chosen for the hero) opens the Nutrition tab.
+    onOpenNutritionTab: () -> Unit = {},
     // Optional Coupled view card (task #43): a tap-through to the WHOOP-style day screen. Defaulted to a
     // no-op so the call site stays compiling; AppRoot binds it to nav.navigate(CoupledView).
     onOpenCoupled: () -> Unit = {},
@@ -535,6 +537,20 @@ fun TodayScreen(
     // #today-layout: the user-ordered below-hero section list + its editor dialog flag. Read once (prefs
     // aren't reactive) and re-read on the editor's save, exactly like enabledKeyMetrics above.
     var showLayoutEditor by remember { mutableStateOf(false) }
+    // Fork: the three hero rings the user picked (Customize Today → Top rings).
+    var heroRings by remember { mutableStateOf(HeroRingPrefs.rings(context)) }
+    val heroChronoAge = remember { runCatching { ProfileStore.from(context.applicationContext).age }.getOrDefault(0) }
+    var heroNutritionIndex by remember { mutableStateOf<Double?>(null) }
+    val nutritionChangesForHero by com.noop.nutrition.NutritionStore.changes.collectAsStateWithLifecycle()
+    LaunchedEffect(nutritionChangesForHero, heroRings) {
+        if (HeroRing.NUTRITION in heroRings) {
+            heroNutritionIndex = runCatching {
+                com.noop.nutrition.NutritionIndexLoader.load(
+                    context.applicationContext, viewModel.repo, java.time.LocalDate.now(com.noop.nutrition.NutritionStore.zone()),
+                ).index
+            }.getOrNull()
+        }
+    }
     var sectionOrder by remember { mutableStateOf(TodayLayoutPrefs.order(context)) }
     var hiddenSections by remember { mutableStateOf(TodayLayoutPrefs.hidden(context)) }
     // #today-layout (hold-to-drag): the hoisted list state (the drag math needs layoutInfo + scrollBy) and
@@ -1767,6 +1783,11 @@ fun TodayScreen(
                                     onOpenMetric = onOpenMetric,
                                     cerebralScore = cerebralScore,
                                     onCerebralTap = onOpenCerebral,
+                                    slots = heroRings,
+                                    fitnessAge = fitnessAgeToday,
+                                    chronoAge = heroChronoAge,
+                                    nutritionIndex = heroNutritionIndex,
+                                    onOpenNutrition = onOpenNutritionTab,
                                 )
                             }
                             // Honest "why is Effort 0?" caption — only when today's Effort is a real
@@ -2138,6 +2159,11 @@ fun TodayScreen(
         TodayLayoutEditorDialog(
             initialOrder = sectionOrder,
             initialHidden = hiddenSections,
+            initialRings = heroRings,
+            onSaveRings = { rings ->
+                HeroRingPrefs.setRings(context, rings)
+                heroRings = HeroRingPrefs.rings(context)
+            },
             onDismiss = { showLayoutEditor = false },
             onEditAdded = {
                 showLayoutEditor = false
@@ -3041,6 +3067,12 @@ private fun ScoreHeroRow(
     // Fork: when [onCerebralTap] is bound, the third ring shows the rolling Cerebral score instead of Rest.
     cerebralScore: Double? = null,
     onCerebralTap: (() -> Unit)? = null,
+    // Fork: which score sits in each of the three rings (HeroRingPrefs), plus the extra scores they can show.
+    slots: List<HeroRing> = HeroRing.defaults,
+    fitnessAge: Double? = null,
+    chronoAge: Int = 0,
+    nutritionIndex: Double? = null,
+    onOpenNutrition: (() -> Unit)? = null,
 ) {
     val recovery = day?.recovery
     // Prefer the live in-progress Effort for today, but never BELOW the day's already-earned strain
@@ -3062,7 +3094,8 @@ private fun ScoreHeroRow(
     // Rest one). The ring rendering ignores it: GlowRing springs once to its target and then sits still,
     // so there is no per-frame cost to gate.
     val heroVesselsAnimated =
-        recovery != null || strain != null || restScore != null || lastScoredCharge != null || cerebralScore != null
+        recovery != null || strain != null || restScore != null || lastScoredCharge != null || cerebralScore != null ||
+            fitnessAge != null || nutritionIndex != null
 
     Box(
         modifier = Modifier
@@ -3099,87 +3132,92 @@ private fun ScoreHeroRow(
                 // empty / calibrating overlay; badges its recovery winner.
                 val effortRingTap = onOpenMetric?.let { open -> { open(HERO_EFFORT_METRIC_KEY) } }
                 val restRingTap = onOpenMetric?.let { open -> { open(HERO_REST_METRIC_KEY) } }
-                HeroRingColumn(
-                    modifier = Modifier.width(col),
-                    domain = DomainTheme.Charge,
-                    onInfo = { onScoreInfo(ScoreSection.CHARGE) },
-                    onRingTap = onChargeTap,
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        // #802: when today has no Charge yet but a prior night's value is carried, draw a
-                        // DIMMED (0.8 opacity) REAL ring filled to the carried value, matching the Rest
-                        // ring, rather than a bare number on an empty ring (which read as broken). Same
-                        // diameter so the self-sizing hero row is untouched; the dim + the carried "Last
-                        // night · <date>" caption mark it as carried, not today's fresh score. Mirrors iOS.
-                        val carried = if (recovery == null && recoveryCalibration == null) lastScoredCharge else null
-                        if (carried != null) {
-                            HeroScoreVessel(
-                                modifier = Modifier.alpha(0.8f),
-                                fraction = carried.value / 100.0,
-                                value = carried.value,
-                                tint = Palette.recoveryColor(carried.value),
-                                diameter = ring,
-                                showsValue = true,
-                                animated = heroVesselsAnimated,
-                                onTap = onChargeTap,
-                            )
-                        } else {
-                            HeroScoreVessel(
-                                fraction = (recovery ?: 0.0) / 100.0,
-                                value = recovery ?: 0.0,
-                                tint = Palette.recoveryColor(recovery ?: 0.0),
-                                diameter = ring,
-                                showsValue = recovery != null,
-                                animated = heroVesselsAnimated,
-                                onTap = onChargeTap,
-                            )
-                            // Empty ring + calibrating / no-data overlay (the carried case is above).
-                            if (recovery == null) RingEmptyOverlay(recoveryCalibration, diameter = ring)
-                        }
-                        // No in-ring tap cue: the single tap affordance is the CHARGE-label chevron below
-                        // the ring (HeroRingColumn), matching iOS where the in-ring cue was removed.
-                    }
-                }
-                // EFFORT, strain on the gauge, on the user's selected scale, as a GlowRing.
-                HeroRingColumn(
-                    modifier = Modifier.width(col),
-                    domain = DomainTheme.Effort,
-                    onInfo = { onScoreInfo(ScoreSection.EFFORT) },
-                    onRingTap = effortRingTap,
-                    ringTapLabel = uiString(
-                        R.string.today_action_open_detail,
-                        uiString(R.string.today_metric_effort),
-                    ),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        // Show the optimal strain range as a gray segment in the Effort ring.
-                        // The range is derived from recovery (Charge) and shows where the current effort
-                        // should ideally fall. Returned as a 0..1 fraction (independent of the user's selected scale).
-                        val targetFraction = optimalFractionRange(recovery)
-                        HeroScoreVessel(
-                            fraction = if (effortOutOf > 0) effortVal / effortOutOf else 0.0,
-                            value = effortVal,
-                            tint = Palette.effortTint((strain ?: 0.0) / 100.0),
-                            diameter = ring,
-                            showsValue = strain != null,
-                            format = { if (effortScale == EffortScale.WHOOP) String.format(Locale.getDefault(), "%.1f", it) else it.toInt().toString() },
-                            animated = heroVesselsAnimated,
-                            onTap = effortRingTap,
-                            targetRange = targetFraction,
-                        )
-                        if (strain == null) RingNoData(diameter = ring)
-                    }
-                }
-                // REST, sleep composite 0–100. Its fixed-width box also anchors the card-level source badge:
-                // the badge may grow leftward, but its trailing edge always matches the Rest ring.
-                Box(modifier = Modifier.width(col)) {
-                    if (onCerebralTap != null) {
+                val cerebralTap: () -> Unit = onCerebralTap ?: {}
+                // Fork: each ring is one slot; [slots] (HeroRingPrefs) says which score sits where.
+                @Composable
+                fun ChargeSlot(m: Modifier) {
                     HeroRingColumn(
-                        modifier = Modifier.width(col),
+                        modifier = m,
+                        domain = DomainTheme.Charge,
+                        onInfo = { onScoreInfo(ScoreSection.CHARGE) },
+                        onRingTap = onChargeTap,
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            // #802: when today has no Charge yet but a prior night's value is carried, draw a
+                            // DIMMED (0.8 opacity) REAL ring filled to the carried value, matching the Rest
+                            // ring, rather than a bare number on an empty ring (which read as broken). Same
+                            // diameter so the self-sizing hero row is untouched; the dim + the carried "Last
+                            // night · <date>" caption mark it as carried, not today's fresh score. Mirrors iOS.
+                            val carried = if (recovery == null && recoveryCalibration == null) lastScoredCharge else null
+                            if (carried != null) {
+                                HeroScoreVessel(
+                                    modifier = Modifier.alpha(0.8f),
+                                    fraction = carried.value / 100.0,
+                                    value = carried.value,
+                                    tint = Palette.recoveryColor(carried.value),
+                                    diameter = ring,
+                                    showsValue = true,
+                                    animated = heroVesselsAnimated,
+                                    onTap = onChargeTap,
+                                )
+                            } else {
+                                HeroScoreVessel(
+                                    fraction = (recovery ?: 0.0) / 100.0,
+                                    value = recovery ?: 0.0,
+                                    tint = Palette.recoveryColor(recovery ?: 0.0),
+                                    diameter = ring,
+                                    showsValue = recovery != null,
+                                    animated = heroVesselsAnimated,
+                                    onTap = onChargeTap,
+                                )
+                                // Empty ring + calibrating / no-data overlay (the carried case is above).
+                                if (recovery == null) RingEmptyOverlay(recoveryCalibration, diameter = ring)
+                            }
+                            // No in-ring tap cue: the single tap affordance is the CHARGE-label chevron below
+                            // the ring (HeroRingColumn), matching iOS where the in-ring cue was removed.
+                        }
+                    }
+                }
+                @Composable
+                fun EffortSlot(m: Modifier) {
+                    HeroRingColumn(
+                        modifier = m,
+                        domain = DomainTheme.Effort,
+                        onInfo = { onScoreInfo(ScoreSection.EFFORT) },
+                        onRingTap = effortRingTap,
+                        ringTapLabel = uiString(
+                            R.string.today_action_open_detail,
+                            uiString(R.string.today_metric_effort),
+                        ),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            // Show the optimal strain range as a gray segment in the Effort ring.
+                            // The range is derived from recovery (Charge) and shows where the current effort
+                            // should ideally fall. Returned as a 0..1 fraction (independent of the user's selected scale).
+                            val targetFraction = optimalFractionRange(recovery)
+                            HeroScoreVessel(
+                                fraction = if (effortOutOf > 0) effortVal / effortOutOf else 0.0,
+                                value = effortVal,
+                                tint = Palette.effortTint((strain ?: 0.0) / 100.0),
+                                diameter = ring,
+                                showsValue = strain != null,
+                                format = { if (effortScale == EffortScale.WHOOP) String.format(Locale.getDefault(), "%.1f", it) else it.toInt().toString() },
+                                animated = heroVesselsAnimated,
+                                onTap = effortRingTap,
+                                targetRange = targetFraction,
+                            )
+                            if (strain == null) RingNoData(diameter = ring)
+                        }
+                    }
+                }
+                @Composable
+                fun CerebralSlot(m: Modifier) {
+                    HeroRingColumn(
+                        modifier = m,
                         domain = DomainTheme.Rest,
                         labelOverride = "Cerebral",
-                        onInfo = onCerebralTap,
-                        onRingTap = onCerebralTap,
+                        onInfo = cerebralTap,
+                        onRingTap = cerebralTap,
                         ringTapLabel = "Open Cerebral",
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -3190,15 +3228,18 @@ private fun ScoreHeroRow(
                                 diameter = ring,
                                 showsValue = cerebralScore != null,
                                 animated = heroVesselsAnimated,
-                                onTap = onCerebralTap,
+                                onTap = cerebralTap,
                             )
                             if (cerebralScore == null) RingNoData(diameter = ring)
                         }
                     }
-                    } else
+                }
+                @Composable
+                fun SleepSlot(m: Modifier) {
                     HeroRingColumn(
-                        modifier = Modifier.width(col),
+                        modifier = m,
                         domain = DomainTheme.Rest,
+                        labelOverride = "Sleep",
                         onInfo = { onScoreInfo(ScoreSection.REST) },
                         onRingTap = restRingTap,
                         ringTapLabel = uiString(
@@ -3234,24 +3275,94 @@ private fun ScoreHeroRow(
                             }
                         }
                     }
-                    if (heroSourceLabel != null) {
-                        SourceBadge(
-                            text = heroSourceLabel,
-                            // #1160: the hero is theme-aware now, so its badge uses the flip-able text token.
-                            tint = Palette.textSecondary,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                // Measure the full label even when it is wider than the Rest ring, then
-                                // let it overflow left while preserving the ring-aligned trailing edge.
-                                .wrapContentWidth(unbounded = true, align = Alignment.End)
-                                // #1502: the box is now the shared column width rather than the ring's,
-                                // so inset by the slack to keep the badge's trailing edge on the RING —
-                                // the alignment this anchor exists for.
-                                .padding(end = ((col - ring) / 2).coerceAtLeast(0.dp))
-                                // Match iOS: centre the pill on the card border, aligned with the Rest ring.
-                                .offset(y = -(Metrics.space16 + Metrics.sourceBadgeHeight / 2))
-                                .semantics { contentDescription = uiString(R.string.l10n_today_screen_source_herosourcelabel_d3363687, heroSourceLabel) },
-                        )
+                }
+                @Composable
+                fun FitnessAgeSlot(m: Modifier) {
+                    val tap: () -> Unit = { onOpenMetric?.invoke("fitness_age") }
+                    HeroRingColumn(
+                        modifier = m,
+                        domain = DomainTheme.Charge,
+                        labelOverride = "Fitness Age",
+                        onInfo = tap,
+                        onRingTap = tap,
+                        ringTapLabel = "Open Fitness Age",
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            // Younger than your age fills more of the ring: ±5 years spans it.
+                            val younger = if (fitnessAge != null && chronoAge > 0) chronoAge - fitnessAge else 0.0
+                            val frac = (0.5 + younger / 10.0).coerceIn(0.05, 1.0)
+                            HeroScoreVessel(
+                                fraction = frac,
+                                value = fitnessAge ?: 0.0,
+                                tint = Palette.recoveryColor(frac * 100.0),
+                                diameter = ring,
+                                showsValue = fitnessAge != null,
+                                animated = heroVesselsAnimated,
+                                onTap = tap,
+                            )
+                            if (fitnessAge == null) RingNoData(diameter = ring)
+                        }
+                    }
+                }
+                @Composable
+                fun NutritionSlot(m: Modifier) {
+                    val tap: () -> Unit = onOpenNutrition ?: {}
+                    HeroRingColumn(
+                        modifier = m,
+                        domain = DomainTheme.Rest,
+                        labelOverride = "Nutrition",
+                        onInfo = tap,
+                        onRingTap = tap,
+                        ringTapLabel = "Open Nutrition",
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            HeroScoreVessel(
+                                fraction = (nutritionIndex ?: 0.0) / 100.0,
+                                value = nutritionIndex ?: 0.0,
+                                tint = Palette.recoveryColor(nutritionIndex ?: 0.0),
+                                diameter = ring,
+                                showsValue = nutritionIndex != null,
+                                animated = heroVesselsAnimated,
+                                onTap = tap,
+                            )
+                            if (nutritionIndex == null) RingNoData(diameter = ring)
+                        }
+                    }
+                }
+                slots.forEachIndexed { index, slot ->
+                    // The last slot's fixed-width box also anchors the card-level source badge: the badge may
+                    // grow leftward, but its trailing edge always matches that ring.
+                    Box(modifier = Modifier.width(col)) {
+                        val m = Modifier.width(col)
+                        when (slot) {
+                            HeroRing.CHARGE -> ChargeSlot(m)
+                            HeroRing.EFFORT -> EffortSlot(m)
+                            HeroRing.SLEEP -> SleepSlot(m)
+                            HeroRing.CEREBRAL -> CerebralSlot(m)
+                            HeroRing.FITNESS_AGE -> FitnessAgeSlot(m)
+                            HeroRing.NUTRITION -> NutritionSlot(m)
+                        }
+                        if (index == slots.lastIndex) {
+                            if (heroSourceLabel != null) {
+                                SourceBadge(
+                                    text = heroSourceLabel,
+                                    // #1160: the hero is theme-aware now, so its badge uses the flip-able text token.
+                                    tint = Palette.textSecondary,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        // Measure the full label even when it is wider than the Rest ring, then
+                                        // let it overflow left while preserving the ring-aligned trailing edge.
+                                        .wrapContentWidth(unbounded = true, align = Alignment.End)
+                                        // #1502: the box is now the shared column width rather than the ring's,
+                                        // so inset by the slack to keep the badge's trailing edge on the RING —
+                                        // the alignment this anchor exists for.
+                                        .padding(end = ((col - ring) / 2).coerceAtLeast(0.dp))
+                                        // Match iOS: centre the pill on the card border, aligned with the Rest ring.
+                                        .offset(y = -(Metrics.space16 + Metrics.sourceBadgeHeight / 2))
+                                        .semantics { contentDescription = uiString(R.string.l10n_today_screen_source_herosourcelabel_d3363687, heroSourceLabel) },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -5312,6 +5423,8 @@ private fun LazyItemScope.TodayReorderableSection(
 private fun TodayLayoutEditorDialog(
     initialOrder: List<TodaySection>,
     initialHidden: List<TodaySection>,
+    initialRings: List<HeroRing>,
+    onSaveRings: (List<HeroRing>) -> Unit,
     onDismiss: () -> Unit,
     onEditAdded: () -> Unit,
     onSave: (List<TodaySection>, List<TodaySection>) -> Unit,
@@ -5326,12 +5439,15 @@ private fun TodayLayoutEditorDialog(
         mutableStateListOf<TodaySection>().apply { addAll(initialOrder.filter { it in hiddenSet && it != TodaySection.LIVE_SESSION }) }
     }
 
+    val rings = remember { mutableStateListOf<HeroRing>().apply { addAll(initialRings) } }
     Dialog(onDismissRequest = onDismiss) {
         Surface(color = Palette.surfaceOverlay, shape = RoundedCornerShape(16.dp)) {
             Column(
                 modifier = Modifier.padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                // Fork: pick the three scores at the top of Today.
+                HeroRingPicker(rings = rings)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(stringResource(R.string.today_customize_title), style = NoopType.title2, color = Palette.textPrimary)
                     Text(
@@ -5369,12 +5485,17 @@ private fun TodayLayoutEditorDialog(
                             shown.clear()
                             shown.addAll(TodaySection.defaultOrder)
                             hidden.clear()
+                            rings.clear()
+                            rings.addAll(HeroRing.defaults)
                         },
                         colors = ButtonDefaults.textButtonColors(contentColor = Palette.textSecondary),
                     ) { Text(uiString(R.string.l10n_today_screen_reset_44c57abd), style = NoopType.body) }
                     Spacer(Modifier.weight(1f))
                     Button(
-                        onClick = { onSave(shown.toList() + hidden.toList(), hidden.toList()) },
+                        onClick = {
+                            onSaveRings(rings.toList())
+                            onSave(shown.toList() + hidden.toList(), hidden.toList())
+                        },
                         enabled = shown.isNotEmpty(),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Palette.accent,

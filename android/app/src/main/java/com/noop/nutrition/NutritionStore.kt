@@ -224,6 +224,8 @@ object NutritionStore {
                     MetricSeriesRow(MIRROR_SOURCE, day, "fat_g", t.fatG),
                     MetricSeriesRow(MIRROR_SOURCE, day, "fiber_g", t.fiberG),
                     MetricSeriesRow(MIRROR_SOURCE, day, "food_count", t.foodCount.toDouble()),
+                    MetricSeriesRow(MIRROR_SOURCE, day, "food_whole_n", t.wholeN),
+                    MetricSeriesRow(MIRROR_SOURCE, day, "food_processed_n", t.processedN),
                 ),
             )
         }
@@ -233,6 +235,8 @@ object NutritionStore {
         day = day,
         kcal = rows.sumOf { it.kcal }, proteinG = rows.sumOf { it.proteinG }, carbsG = rows.sumOf { it.carbsG },
         fatG = rows.sumOf { it.fatG }, fiberG = rows.sumOf { it.fiberG }, foodCount = rows.size,
+        wholeN = rows.sumOf { NutritionIndex.classify(it.name).first },
+        processedN = rows.sumOf { NutritionIndex.classify(it.name).second },
     )
 
     // ---------------------------------------------------------------- water
@@ -283,7 +287,7 @@ object NutritionStore {
             }.getOrDefault(emptyList())
             val water = HydrationStore.sumByDay(waterRows)
             val mirror: Map<String, Map<String, Double>> = runCatching {
-                listOf("calories_in", "protein_g", "carbs_g", "fat_g", "fiber_g", "food_count").flatMap { k ->
+                listOf("calories_in", "protein_g", "carbs_g", "fat_g", "fiber_g", "food_count", "food_whole_n", "food_processed_n").flatMap { k ->
                     repo.metricSeries(MIRROR_SOURCE, k, fromDay, toDay)
                 }.groupBy { it.day }.mapValues { (_, rs) -> rs.associate { it.key to it.value } }
             }.getOrDefault(emptyMap())
@@ -295,6 +299,7 @@ object NutritionStore {
                         day = d, kcal = m["calories_in"] ?: 0.0, proteinG = m["protein_g"] ?: 0.0,
                         carbsG = m["carbs_g"] ?: 0.0, fatG = m["fat_g"] ?: 0.0, fiberG = m["fiber_g"] ?: 0.0,
                         foodCount = (m["food_count"] ?: 0.0).toInt(),
+                        wholeN = m["food_whole_n"] ?: 0.0, processedN = m["food_processed_n"] ?: 0.0,
                     )
                 }
                 base.copy(waterMl = water[d] ?: 0.0)

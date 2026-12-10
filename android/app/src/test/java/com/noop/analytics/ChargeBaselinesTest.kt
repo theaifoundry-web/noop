@@ -381,7 +381,8 @@ class ChargeBaselinesTest {
                 respBaseline = null, sleepPerf = 0.80,
             )!!
         }
-        assertTrue("as stored, Charge pins near the top (${charge(false)})", charge(false) >= 95.0)
+        // Fork (Dec 2026): the recalibrated curve tops out lower than the old 97, but the import still pins it high.
+        assertTrue("as stored, Charge pins near the top (${charge(false)})", charge(false) >= 85.0)
         assertTrue("level-matched, Charge sits mid-scale (${charge(true)})", charge(true) in 35.0..75.0)
     }
 

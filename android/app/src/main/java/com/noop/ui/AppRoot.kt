@@ -687,6 +687,8 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                         onOpenSleep = { nav.navigateTopLevel(Destination.Sleep.route) },
                         // Fork: the Cerebral score sits in the hero where Rest (sleep) was; tapping it switches tab.
                         onOpenCerebral = { nav.selectTab(Destination.Cerebral.route) },
+                        // Fork: the Nutrition ring (when picked for the hero) switches to the Nutrition tab.
+                        onOpenNutritionTab = { nav.selectTab(Destination.Nutrition.route) },
                         // Optional Coupled view card (task #43): a normal push so back returns to Today.
                         onOpenCoupled = { nav.navigate(Destination.CoupledView.route) },
                         // #1862: the Coach launcher hands off here. Without this the sheet's buttons

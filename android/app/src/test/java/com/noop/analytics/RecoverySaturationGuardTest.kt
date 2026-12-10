@@ -40,10 +40,10 @@ class RecoverySaturationGuardTest {
     /** The plain HRV+RHR composite with NO easing: the score pre-guard behaviour produces. Mirrors the Swift
      *  `undampedScore(hrv:rhr:hrvB:rhrB:)`. */
     private fun undampedScore(hrv: Double, rhr: Double, hrvB: BaselineState, rhrB: BaselineState): Double {
-        val hrvZ = RecoveryScorer.zScore(hrv, hrvB.baseline, hrvB.spread)
-        val rhrZ = RecoveryScorer.zScore(rhrB.baseline, rhr, rhrB.spread)
+        val hrvZ = RecoveryScorer.hrvTermZ(hrv, hrvB.baseline, hrvB.spread)
+        val rhrZ = RecoveryScorer.rhrTermZ(rhr, rhrB.baseline, rhrB.spread)
         val wsum = RecoveryScorer.wHRV + RecoveryScorer.wRHR
-        val z = (RecoveryScorer.wHRV * hrvZ + RecoveryScorer.wRHR * rhrZ) / wsum
+        val z = (RecoveryScorer.wHRV * RecoveryScorer.softCap(hrvZ) + RecoveryScorer.wRHR * RecoveryScorer.softCap(rhrZ)) / wsum
         return 100.0 / (1.0 + exp(-RecoveryScorer.logisticK * (z - RecoveryScorer.logisticZ0)))
     }
 
@@ -116,8 +116,8 @@ class RecoverySaturationGuardTest {
         val rhrB = baseline(mean = 55.0, sigma = 5.0)
 
         // Confirm this fixture really does trip the detector (otherwise the test proves nothing).
-        val hrvZ = RecoveryScorer.zScore(41.0, hrvB.baseline, hrvB.spread)
-        val rhrZ = RecoveryScorer.zScore(rhrB.baseline, 48.0, rhrB.spread)
+        val hrvZ = RecoveryScorer.hrvTermZ(41.0, hrvB.baseline, hrvB.spread)
+        val rhrZ = RecoveryScorer.rhrTermZ(48.0, rhrB.baseline, rhrB.spread)
         val sat = RecoveryScorer.parasympatheticSaturation(hrvZ = hrvZ, rhrZ = rhrZ)
         assertTrue("fixture must fire the guard for this test to mean anything", sat.active)
         assertTrue(sat.dampFraction > 0.4)
@@ -141,9 +141,18 @@ class RecoverySaturationGuardTest {
             hrv = 41.0, rhr = 48.0, resp = null,
             hrvBaseline = hrvB, rhrBaseline = rhrB, respBaseline = null, sleepPerf = null,
         )!!
+        // Fork (Dec 2026): with the recalibrated curve this night reads yellow, not red. What matters is
+        // unchanged: the score is the raw one, below what the easing would give.
+        val hrvZ = RecoveryScorer.hrvTermZ(41.0, hrvB.baseline, hrvB.spread)
+        val rhrZ = RecoveryScorer.rhrTermZ(48.0, rhrB.baseline, rhrB.spread)
+        val eased = RecoveryScorer.parasympatheticSaturation(hrvZ, rhrZ).easedHrvZ
+        val wsum = RecoveryScorer.wHRV + RecoveryScorer.wRHR
+        val easedScore = RecoveryScorer.logisticScore(
+            (RecoveryScorer.wHRV * RecoveryScorer.softCap(eased) + RecoveryScorer.wRHR * RecoveryScorer.softCap(rhrZ)) / wsum,
+        )
         assertTrue(
-            "detection must not lift the night out of red while the easing is off",
-            saturation < RecoveryScorer.bandRedMax,
+            "detection must not lift the night while the easing is off",
+            saturation < easedScore - 1.0,
         )
     }
 
@@ -156,6 +165,7 @@ class RecoverySaturationGuardTest {
             hrvBaseline = hrvB, rhrBaseline = rhrB, respBaseline = null, sleepPerf = null,
         )!!
         assertTrue("low HRV + high resting HR must stay red", fatigue < RecoveryScorer.bandRedMax)
+        assertTrue("and below the low-resting-HR night", fatigue < undampedScore(41.0, 48.0, hrvB, rhrB))
         assertEquals(undampedScore(41.0, 62.0, hrvB, rhrB), fatigue, 1e-9)
     }
 
@@ -197,14 +207,15 @@ class RecoverySaturationGuardTest {
         assertTrue("must report the would-be eased z", satLine.contains("wouldEaseHrvZTo="))
         assertTrue("must state the easing was not applied", satLine.contains("not applied"))
 
-        // The reported would-be lift must be real and positive (this fixture: ~18 points).
+        // The reported would-be lift must be real and positive.
         val delta = satLine.split(" ").first { it.startsWith("wouldRaiseCharge=") }
             .removePrefix("wouldRaiseCharge=").toDouble()
-        assertTrue(delta > 15.0)
-        assertTrue(delta < 21.0)
+        // Fork (Dec 2026): ~9 points on the recalibrated curve (was ~18 at k = 1.6).
+        assertTrue(delta > 6.0)
+        assertTrue(delta < 12.0)
 
         // ...and the HRV TERM in the trace is the RAW z, matching what was actually scored.
-        val hrvZRaw = RecoveryScorer.zScore(41.0, hrvB.baseline, hrvB.spread)
+        val hrvZRaw = RecoveryScorer.hrvTermZ(41.0, hrvB.baseline, hrvB.spread)
         val hrvTerm = satLines.first { it.startsWith("charge term hrv ") }
         assertTrue(
             "trace HRV term must be the raw scored z, not the eased one: $hrvTerm",

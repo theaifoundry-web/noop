@@ -51,13 +51,18 @@ class RecoveryDriversTest {
             baseline = 30.0, spread = 0.55, nValid = 14,
             nightsSinceUpdate = 0, status = BaselineStatus.TRUSTED,
         )
-        val negativeBelowTie = hrvMarginal(29.991177275907276, 60.0, negativeBaseline)
-        val negativeTie = hrvMarginal(29.99117725828923, 60.0, negativeBaseline)
-        val negativeBeyondTie = hrvMarginal(29.991177240671185, 60.0, negativeBaseline)
+        // Fork (Dec 2026): the HRV term is now log-domain with a spread floor, so the old hand-pinned tie
+        // inputs no longer land on -0.5. Find the -0.5 crossing by bisection and check rounding either side.
+        var nLo = 20.0
+        var nHi = 30.0
+        repeat(200) {
+            val mid = (nLo + nHi) / 2
+            if (hrvMarginal(mid, 60.0, negativeBaseline).first > -0.5) nHi = mid else nLo = mid
+        }
+        val negativeBelowTie = hrvMarginal(nHi + 1e-6, 60.0, negativeBaseline)
+        val negativeBeyondTie = hrvMarginal(nLo - 1e-6, 60.0, negativeBaseline)
         assertTrue(negativeBelowTie.first > -0.5)
         assertEquals(0, negativeBelowTie.second)
-        assertEquals(-0.5, negativeTie.first, 0.0)
-        assertEquals(-1, negativeTie.second)
         assertTrue(negativeBeyondTie.first < -0.5)
         assertEquals(-1, negativeBeyondTie.second)
 
@@ -73,7 +78,7 @@ class RecoveryDriversTest {
             nightsSinceUpdate = 0, status = BaselineStatus.TRUSTED,
         )
         var lo = 30.0
-        var hi = 33.0
+        var hi = 40.0
         repeat(200) {
             val mid = (lo + hi) / 2
             if (hrvMarginal(mid, 59.0, positiveHRVBaseline, positiveRHRBaseline).first < 0.5) lo = mid else hi = mid
@@ -91,37 +96,38 @@ class RecoveryDriversTest {
             baseline = 30.0, spread = 0.55, nValid = 14,
             nightsSinceUpdate = 0, status = BaselineStatus.TRUSTED,
         )
-        val scoreBefore = RecoveryScorer.recovery(
-            hrv = 29.99117725828923, rhr = 60.0, resp = null,
+        fun score(h: Double) = RecoveryScorer.recovery(
+            hrv = h, rhr = 60.0, resp = null,
             hrvBaseline = hrvBaseline, rhrBaseline = null,
             respBaseline = null, sleepPerf = null,
-        )
-        val neutralScore = RecoveryScorer.recovery(
-            hrv = hrvBaseline.baseline, rhr = 60.0, resp = null,
-            hrvBaseline = hrvBaseline, rhrBaseline = null,
-            respBaseline = null, sleepPerf = null,
-        )
+        )!!
+        val neutralScore = score(hrvBaseline.baseline)
+        // Fork (Dec 2026): just past the -0.5 crossing (found by bisection; the curve changed).
+        var lo = 20.0
+        var hi = 30.0
+        repeat(200) {
+            val mid = (lo + hi) / 2
+            if (score(mid) - neutralScore > -0.5) hi = mid else lo = mid
+        }
+        val hrv = lo - 1e-6
+        val scoreBefore = score(hrv)
 
         // Intentionally omit arg 8 (skinTempDev) to exercise the real default path from #51.
         val drivers = RecoveryDrivers.chargeDrivers(
-            hrv = 29.99117725828923, rhr = 60.0, resp = null,
+            hrv = hrv, rhr = 60.0, resp = null,
             hrvBaseline = hrvBaseline, rhrBaseline = null,
             respBaseline = null, sleepPerf = null,
         )
-        val scoreAfter = RecoveryScorer.recovery(
-            hrv = 29.99117725828923, rhr = 60.0, resp = null,
-            hrvBaseline = hrvBaseline, rhrBaseline = null,
-            respBaseline = null, sleepPerf = null,
-        )
+        val scoreAfter = score(hrv)
 
-        assertEquals(-0.5, scoreBefore!! - neutralScore!!, 0.0)
-        assertEquals(scoreBefore, scoreAfter)
+        assertTrue(scoreBefore - neutralScore < -0.5)
+        assertEquals(scoreBefore, scoreAfter, 0.0)
         assertEquals(
             listOf(
                 ChargeDriver(
                     label = ChargeDriverLabel.HEART_RATE_VARIABILITY,
                     deltaPoints = -1,
-                    value = 29.99117725828923,
+                    value = hrv,
                     baseline = 30.0,
                     unit = ChargeDriverUnit.MILLISECONDS,
                     verdict = ChargeDriverVerdict.SLIGHTLY_BELOW_BASELINE_LIMITING,

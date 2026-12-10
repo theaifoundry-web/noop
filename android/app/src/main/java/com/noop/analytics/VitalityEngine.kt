@@ -14,7 +14,11 @@ import kotlin.math.abs
 object VitalityEngine {
 
     private const val lnHazardPerYear = 0.6931471805599453 / 8.0   // ln(2)/8 ≈ 0.0866
-    private const val overlapShrink = 0.75
+    /** Fork (Dec 2026): 0.85, up from 0.75. The heavier shrink was for three overlapping cardiovascular
+     *  inputs (resting HR, HRV and cardio fitness all measure much the same thing). With resting HR and HRV
+     *  no longer counted, the remaining factors (cardio fitness, body size, sleep, steps, diet) overlap far
+     *  less, so less is taken off the sum. */
+    const val overlapShrink = 0.85
     /** Fork: reference timing-regularity credit and log-hazard per unit of it, see [contributions]. */
     const val REGULARITY_REFERENCE = 0.5
     const val REGULARITY_LN_PER_UNIT = 0.30
@@ -46,6 +50,9 @@ object VitalityEngine {
         val restingHRIsSleeping: Boolean = false,
         /** Fork: smart-scale and blood inputs (see [BodyExtras]). All optional; null drops the factor. */
         val extras: BodyExtras.Values? = null,
+        /** Fork: the 7-day Nutrition Index (0–100, [com.noop.nutrition.NutritionIndex]) for the same week.
+         *  Null (too few logged days) drops the factor. */
+        val dietIndex: Double? = null,
     )
 
     data class Contribution(val key: String, val label: String, val lnHazard: Double)
@@ -91,10 +98,11 @@ object VitalityEngine {
      *  Conservative published per-unit hazard ratios — see the Swift file for citations. */
     fun contributions(inputs: Inputs): List<Contribution> {
         val out = ArrayList<Contribution>()
-        inputs.restingHR?.let {
-            val rhr = if (inputs.restingHRIsSleeping) FitnessAgeEngine.seatedEquivalentRhr(it) else it
-            out.add(Contribution("rhr", "Resting heart rate", ((rhr - 65) / 10) * 0.100))
-        }
+        // Fork (Dec 2026): resting heart rate and HRV are no longer Fitness Age factors. Both swing night to
+        // night with sleep, stress, alcohol and illness, so they made a "fitness" age move with last week's
+        // recovery, and they double-counted cardio fitness, which is already estimated partly from resting
+        // HR. They stay in Charge, where day-to-day change is the point. [Inputs.restingHR] and
+        // [Inputs.rmssd] are still accepted so callers need not change, and are ignored here.
         val vo2 = inputs.vo2max; val exp = inputs.expectedVO2max
         if (vo2 != null && exp != null && exp > 0) {
             out.add(Contribution("vo2max", "Cardio fitness", ((exp - vo2) / 3.5).coerceIn(-4.0, 4.0) * 0.130))
@@ -113,10 +121,6 @@ object VitalityEngine {
         } else inputs.sleepConsistency?.let {
             out.add(Contribution("consistency", "Sleep regularity", (0.75 - it.coerceIn(0.0, 1.0)) * 0.450))
         }
-        val h = inputs.rmssd; val norm = inputs.rmssdNorm
-        if (h != null && norm != null && norm > 0) {
-            out.add(Contribution("hrv", "Heart-rate variability", ((norm - h) / norm).coerceIn(-1.0, 1.0) * 0.160))
-        }
         inputs.steps?.let {
             val deficit = (7000 - it.coerceIn(0.0, 11000.0)) / 1000
             out.add(Contribution("steps", "Daily steps", deficit.coerceIn(-4.0, 4.0) * 0.064))
@@ -125,14 +129,54 @@ object VitalityEngine {
         val ex = inputs.extras
         if (ex != null) out.addAll(BodyExtras.contributions(ex, inputs.chronoAge))
         if (ex?.bodyFatPct == null) inputs.bmi?.takeIf { it > 0 }?.let {
-            // Above 25 kg/m² each +5 carries HR ≈ 1.31 (ln ≈ 0.270), Global BMI Mortality Collaboration,
-            // Lancet 2016. One-sided and capped at 40: the low-BMI arm is confounded by illness. Body
-            // composition was absent from Body Age entirely, so an overweight wearer never aged on it.
-            out.add(Contribution("bmi", "Body mass index", ((it.coerceIn(25.0, 40.0) - 25.0) / 5.0) * 0.270))
+            // Fork (Dec 2026): the published category hazards instead of one straight line, and half
+            // weight when a cardio-fitness estimate is also counted. See [bmiLnHazard].
+            val fitnessCounted = inputs.vo2max != null && inputs.expectedVO2max != null
+            val ln = bmiLnHazard(it) * if (fitnessCounted) BMI_WITH_FITNESS_WEIGHT else 1.0
+            out.add(Contribution("bmi", "Body mass index", ln))
+        }
+        inputs.dietIndex?.let { idx ->
+            out.add(Contribution("diet", "Diet quality", dietLnHazard(idx)))
         }
         // Fork: the blood test is no longer part of Fitness Age. The blood age is shown on its own in the Lab Book.
         return out
     }
+
+    /**
+     * Fork: BMI log-hazard from the Global BMI Mortality Collaboration (Lancet 2016, never-smokers, all-cause)
+     * category hazard ratios, placed at each category's midpoint and joined linearly: 25 kg/m² → 0,
+     * 26.25 → HR 1.07, 28.75 → 1.20, 32.5 → 1.45, 37.5 → 1.94, held at the 40 kg/m² value above. One-sided:
+     * the low-BMI arm is confounded by illness. The old single line (HR 1.31 per 5 units from 25) overstated
+     * the 25–30 band, where most people with a muscular or stocky build sit.
+     */
+    fun bmiLnHazard(bmi: Double): Double {
+        val xs = doubleArrayOf(25.0, 26.25, 28.75, 32.5, 37.5, 40.0)
+        val ys = doubleArrayOf(0.0, 0.0677, 0.1823, 0.3716, 0.6627, 0.8082)
+        val b = bmi.coerceIn(25.0, 40.0)
+        for (i in 1 until xs.size) if (b <= xs[i]) {
+            return ys[i - 1] + (ys[i] - ys[i - 1]) * (b - xs[i - 1]) / (xs[i] - xs[i - 1])
+        }
+        return ys.last()
+    }
+
+    /**
+     * Fork: BMI counts at this weight when a cardio-fitness estimate is also in the model. Fitness explains
+     * much of BMI's risk (fit people with a BMI of 25–35 had mortality close to fit people of normal weight
+     * in the Barry 2014 meta-analysis), and the no-waist cardio estimate (Jackson 1990) already lowers
+     * VO₂max for a higher BMI, so counting BMI in full as well charged body size twice.
+     */
+    const val BMI_WITH_FITNESS_WEIGHT = 0.5
+
+    /**
+     * Fork: diet-quality log-hazard from the 7-day Nutrition Index. Healthy-eating scores (HEI, AHEI,
+     * Mediterranean, DASH) put the best-eating fifth at about HR 0.78 for all-cause mortality against the
+     * worst fifth (Schwingshackl 2018 meta-analysis). An index of 50 is the reference (0); 20 or under adds
+     * ln(1/0.78)/2, 80 or over takes the same off. About ±1 year at the ends.
+     */
+    fun dietLnHazard(index: Double): Double = (DIET_REFERENCE - index.coerceIn(20.0, 80.0)) / 60.0 * DIET_LN_SPAN
+
+    const val DIET_REFERENCE = 50.0
+    const val DIET_LN_SPAN = 0.2485 // ln(1 / 0.78)
 
     /** BMI (kg/m²) from profile weight/height, or null when either is unset. */
     fun bmiOrNull(weightKg: Double, heightCm: Double): Double? =

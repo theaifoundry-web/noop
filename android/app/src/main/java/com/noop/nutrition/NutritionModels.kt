@@ -71,6 +71,9 @@ data class DayTotals(
     val fiberG: Double = 0.0,
     val waterMl: Double = 0.0,
     val foodCount: Int = 0,
+    /** Fork: items read as whole foods / ultra-processed ([NutritionIndex.classify]); a mixed item adds 0.5 to each. */
+    val wholeN: Double = 0.0,
+    val processedN: Double = 0.0,
 ) {
     fun value(metric: NutrientMetric): Double = when (metric) {
         NutrientMetric.CALORIES -> kcal

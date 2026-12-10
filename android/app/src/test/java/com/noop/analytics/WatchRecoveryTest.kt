@@ -135,7 +135,8 @@ class WatchRecoveryTest {
         assertNotNull(withRhr.recovery)
         assertNotNull(hrvOnly.recovery)
         assertEquals(hrvOnly.recovery!!, withRhr.recovery!!, 1e-12)
-        assertEquals(57.932425214874954, withRhr.recovery!!, 1e-12)
+        // Fork (Dec 2026): re-pinned after the Android-only Charge recalibration (was the Swift 57.932425214874954).
+        assertEquals(58.005520064377315, withRhr.recovery!!, 1e-12)
     }
 
     /**

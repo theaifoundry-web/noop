@@ -38,9 +38,13 @@ internal object FitnessAgeLive {
     )
 
     suspend fun load(vm: AppViewModel, days: List<DailyMetric>, profile: ProfileStore): State =
-        load(vm.repo, vm.activeStrapId, days, profile)
+        load(vm.repo, vm.activeStrapId, days, profile, vm.getApplication())
 
-    suspend fun load(repo: WhoopRepository, activeStrapId: String, days: List<DailyMetric>, profile: ProfileStore): State =
+    /** [ctx] reads the week's Nutrition Index; without one the stored index for that week is used. */
+    suspend fun load(
+        repo: WhoopRepository, activeStrapId: String, days: List<DailyMetric>, profile: ProfileStore,
+        ctx: android.content.Context? = null,
+    ): State =
         withContext(Dispatchers.Default) {
             val zone = ZoneId.systemDefault()
             val today = LocalDate.now(zone)
@@ -52,13 +56,16 @@ internal object FitnessAgeLive {
                 repo.metricSeriesComputedUnion(activeStrapId, RestInputs.KEY_CONSISTENCY,
                     FitnessAgeWeek.weekStart(end).toString(), today.toString()).associate { it.day to it.value }
             }.getOrDefault(emptyMap())
+            val diet = if (ctx != null) {
+                runCatching { com.noop.nutrition.NutritionIndexLoader.load(ctx, repo, end).index }.getOrNull()
+            } else com.noop.nutrition.NutritionIndexLoader.stored(repo, end)
             val built = FitnessAgeWeek.build(
                 week = FitnessAgeWeek.daysIn(days, end),
                 recent = FitnessAgeWeek.lastSevenDays(days, today),
                 end = end, recentEnd = today, age = age, sex = profile.sex,
                 bmi = VitalityEngine.bmiOrNull(profile.weightKg, profile.heightCm),
                 vo2For = { d -> runCatching { IntelligenceEngine.weeklyVo2max(d, profile.toUserProfile()) }.getOrNull() },
-                regularityByDay = regularityByDay, extras = extras,
+                regularityByDay = regularityByDay, extras = extras, dietIndex = diet,
             )
             val inp = built.inputs
             State(

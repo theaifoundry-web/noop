@@ -2213,7 +2213,9 @@ object IntelligenceEngine {
             bmi = VitalityEngine.bmiOrNull(profile.weightKg, profile.heightCm),
             vo2For = { d -> weeklyVo2max(d, profile) },
             regularityByDay = vDays.mapNotNull { d -> RestInputs.get(d.day)?.consistency?.let { d.day to it } }.toMap(),
-            extras = BodyExtrasLoader.load(repo, vEndSec, profile.heightCm, profile.sex, profile.age)).inputs
+            extras = BodyExtrasLoader.load(repo, vEndSec, profile.heightCm, profile.sex, profile.age),
+            // Fork: the week's Nutrition Index as the Nutrition screen last stored it (no Context here).
+            dietIndex = com.noop.nutrition.NutritionIndexLoader.stored(repo, vEnd)).inputs
         VitalityEngine.compute(vInputs)?.let { vRes ->
             val satKey = vEnd.toString()
             repo.upsertMetricSeries(listOf(

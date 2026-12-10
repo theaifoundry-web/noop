@@ -247,6 +247,12 @@ private fun NutritionTodayTab(
         Spacer(Modifier.height(12.dp))
     }
 
+    // ---- Fork: Nutrition Index (rolling 7 days ending today). Tap for the breakdown.
+    if (dayOffset == 0) {
+        NutritionIndexCard(viewModel = viewModel)
+        Spacer(Modifier.height(12.dp))
+    }
+
     // ---- WATER
     val waterTarget = targets[NutrientMetric.WATER] ?: 0.0
     val waterRes = NutritionPace.evaluate(NutrientMetric.WATER, totals.waterMl, waterTarget, pace)

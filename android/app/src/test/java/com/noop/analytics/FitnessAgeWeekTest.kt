@@ -40,7 +40,7 @@ class FitnessAgeWeekTest {
 
     @Test fun irregularTimesAddYears_andRegularTimesTakeThemOff() {
         fun years(r: Double) = VitalityEngine.contributions(VitalityEngine.Inputs(chronoAge = 30.0, sleepRegularity = r))
-            .single { it.key == "consistency" }.lnHazard * 0.75 / (kotlin.math.ln(2.0) / 8.0)
+            .single { it.key == "consistency" }.lnHazard * VitalityEngine.overlapShrink / (kotlin.math.ln(2.0) / 8.0)
         assertTrue(years(0.0) > 1.2) // 0 of 15 on the sleep score now adds years, never takes them off
         assertTrue(years(1.0) < -1.2)
         assertEquals(0.0, years(0.5), 1e-9)
@@ -58,27 +58,37 @@ class FitnessAgeWeekTest {
             dietIndex = 50.0)
 
     @Test fun aThinWeekUsesTheLastSevenDays_andNamesThem() {
-        // The week has one HRV night only; the last 7 days have four.
-        val week = listOf(row("2026-11-23", hrv = null), row("2026-11-24", hrv = null), row("2026-11-25", hrv = 50.0))
-        val recent = (24..30).map { row("2026-11-$it", hrv = if (it >= 27) 70.0 else null) }
+        // The week has one steps day only; the last 7 days have four.
+        val week = listOf(row("2026-11-23", steps = null), row("2026-11-24", steps = null), row("2026-11-25", steps = 5000))
+        val recent = (24..30).map { row("2026-11-$it", steps = if (it >= 27) 9000 else null) }
         val b = build(week, recent, mapOf("2026-11-26" to 0.5))
-        assertEquals(70.0, b.inputs.rmssd!!, 1e-9)
-        assertEquals(listOf("Heart-rate variability"), b.fromLastSevenDays)
+        assertEquals(9000.0, b.inputs.steps!!, 1e-9)
+        assertEquals(listOf("Daily steps"), b.fromLastSevenDays)
         assertTrue(b.missing.isEmpty())
-        assertEquals(55.0, b.inputs.restingHR!!, 1e-9)
+    }
+
+    @Test fun restingHrAndHrvAreNotFitnessAgeFactors() {
+        // Fork (Dec 2026): neither is passed in nor named as missing, even when the week has none of either.
+        val week = (22..28).map { row("2026-11-$it", hrv = null) }
+        val b = build(week, week, mapOf("2026-11-27" to 0.5))
+        assertNull(b.inputs.restingHR)
+        assertNull(b.inputs.rmssd)
+        assertTrue(b.missing.isEmpty())
+        val r = VitalityEngine.compute(b.inputs)!!
+        assertTrue(r.contributions.none { it.key == "rhr" || it.key == "hrv" })
+        assertEquals(45.0, b.inputs.vo2max!!, 1e-9) // resting HR still feeds the cardio estimate
     }
 
     @Test fun anEmptyWeekFallsBackFactorByFactor_andMissingFactorsAreNamed() {
         val recent = (24..30).map { row("2026-11-$it", steps = null) }
         val b = build(emptyList(), recent, mapOf("2026-11-29" to 0.7))
-        assertEquals(55.0, b.inputs.restingHR!!, 1e-9)
         assertEquals(7.5, b.inputs.sleepHours!!, 1e-9)
         assertEquals(45.0, b.inputs.vo2max!!, 1e-9)
         assertEquals(0.7, b.inputs.sleepRegularity!!, 1e-9)
         assertNull(b.inputs.steps)
         assertEquals(listOf("Daily steps"), b.missing)
         assertEquals(
-            listOf("Resting heart rate", "Cardio fitness", "Sleep duration", "Heart-rate variability", "Sleep regularity"),
+            listOf("Cardio fitness", "Sleep duration", "Sleep regularity"),
             b.fromLastSevenDays,
         )
         // Enough factors for a Fitness Age, unlike the week alone.
@@ -87,8 +97,8 @@ class FitnessAgeWeekTest {
 
     @Test fun aFullWeekIsUsedAsIs() {
         val week = (22..28).map { row("2026-11-$it") }
-        val b = build(week, (24..30).map { row("2026-11-$it", rhr = 90) }, mapOf("2026-11-27" to 0.3))
-        assertEquals(55.0, b.inputs.restingHR!!, 1e-9)
+        val b = build(week, (24..30).map { row("2026-11-$it", steps = 1000) }, mapOf("2026-11-27" to 0.3))
+        assertEquals(8000.0, b.inputs.steps!!, 1e-9)
         assertTrue(b.fromLastSevenDays.isEmpty())
         assertTrue(b.missing.isEmpty())
     }

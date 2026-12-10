@@ -97,11 +97,9 @@ private fun daysAgo(ts: Long, now: Long): String {
 }
 
 private fun factorNote(key: String, x: BodyExtras.Values?): String? = when (key) {
-    "rhr" -> "Sleeping resting heart rate, converted to a seated value. Every 10 bpm above 65 adds risk."
     "vo2max" -> "Estimated cardio fitness against the average for your age and sex. The strongest single factor."
     "sleep" -> "Average sleep over the week. 7 to 8 hours is the low-risk range."
     "consistency" -> "How much your bedtimes and wake times move, the same measure as \"Regular bed and wake times\" in your sleep score. Within about 15 minutes takes years off; 90 minutes or more adds them."
-    "hrv" -> "Weekly median overnight heart-rate variability against the norm for your age."
     "steps" -> "Average daily steps over the week. Benefit grows up to about 11,000."
     "bmi" -> "Body mass index from your profile, against published risk for each BMI band. Counts at half weight while " +
         "your cardio fitness is counted too, since fitness explains much of BMI's risk. Replaced by body fat once you upload a smart-scale report."

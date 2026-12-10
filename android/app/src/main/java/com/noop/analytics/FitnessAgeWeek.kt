@@ -96,11 +96,9 @@ object FitnessAgeWeek {
             return read(p.first.filter(has))
         }
         val rhrDays = pick(week, recent) { it.restingHr != null }
-        val rhr = factor("Resting heart rate", { it.restingHr != null }) { d -> median(d.map { it.restingHr!!.toDouble() }) }
         val vo2 = rhrDays?.let { vo2For(it.first) }
         if (vo2 == null) missing.add("Cardio fitness") else if (rhrDays.second) fallback.add("Cardio fitness")
         val sleep = factor("Sleep duration", { (it.totalSleepMin ?: 0.0) > 0 }) { d -> d.map { it.totalSleepMin!! / 60.0 }.average() }
-        val hrv = factor("Heart-rate variability", { it.avgHrv != null }) { d -> median(d.map { it.avgHrv!! }) }
         val steps = factor("Daily steps", { it.steps != null }) { d -> d.map { it.steps!!.toDouble() }.average() }
         var regularity = regularityAt(regularityByDay, end)
         if (regularity == null) {
@@ -112,11 +110,10 @@ object FitnessAgeWeek {
         if (dietIndex == null) missing.add(DIET_MISSING_LABEL)
         val inputs = VitalityEngine.Inputs(
             chronoAge = age,
-            restingHR = rhr,
+            // Fork (Dec 2026): resting HR and HRV are no longer Fitness Age factors (see
+            // [VitalityEngine.contributions]); resting HR still feeds the cardio-fitness estimate above.
             sleepHours = sleep,
             sleepRegularity = regularity,
-            rmssd = hrv,
-            rmssdNorm = VitalityEngine.rmssdNorm(age),
             steps = steps,
             bmi = bmi,
             restingHRIsSleeping = true,

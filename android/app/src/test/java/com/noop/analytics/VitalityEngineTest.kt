@@ -6,7 +6,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Mirror of the Swift VitalityEngineTests — identical inputs + expected numbers (parity guard). */
+/** Was a mirror of the Swift VitalityEngineTests. Fork (Dec 2026): Android-only change, resting HR and HRV are no
+ *  longer Fitness Age factors and the overlap shrink is 0.85, so the expected numbers below are re-pinned. */
 class VitalityEngineTest {
 
     @Test fun averageReadsAtTheirAge() {
@@ -16,15 +17,15 @@ class VitalityEngineTest {
         assertEquals(40.0, r.bodyAge, 0.01)
         assertEquals(50.0, r.vitality, 0.01)
         assertEquals(0.0, r.deltaYears, 0.01)
-        assertEquals(6, r.factorsUsed)
+        assertEquals(4, r.factorsUsed) // cardio, sleep, regularity, steps
     }
 
     @Test fun healthyIsYounger() {
         val r = VitalityEngine.compute(VitalityEngine.Inputs(
             chronoAge = 40.0, restingHR = 52.0, vo2max = 55.5, expectedVO2max = 45.0,
             sleepHours = 7.5, sleepConsistency = 0.9, rmssd = 54.0, rmssdNorm = 45.0, steps = 11000.0))!!
-        assertEquals(32.42, r.bodyAge, 0.1)
-        assertEquals(68.95, r.vitality, 0.2)
+        assertEquals(33.00, r.bodyAge, 0.1)
+        assertEquals(67.50, r.vitality, 0.2)
         assertTrue(r.deltaYears > 0)
     }
 
@@ -32,16 +33,16 @@ class VitalityEngineTest {
         val r = VitalityEngine.compute(VitalityEngine.Inputs(
             chronoAge = 40.0, restingHR = 80.0, vo2max = 34.5, expectedVO2max = 45.0,
             sleepHours = 5.5, sleepConsistency = 0.5, rmssd = 31.5, rmssdNorm = 45.0, steps = 3000.0))!!
-        assertEquals(49.71, r.bodyAge, 0.1)
-        assertEquals(25.73, r.vitality, 0.2)
+        assertEquals(49.06, r.bodyAge, 0.1)
+        assertEquals(27.35, r.vitality, 0.2)
         assertTrue(r.deltaYears < 0)
     }
 
     @Test fun nilBelowMinFactors() {
         assertNull(VitalityEngine.compute(VitalityEngine.Inputs(
-            chronoAge = 40.0, restingHR = 65.0, sleepHours = 7.5)))
+            chronoAge = 40.0, restingHR = 65.0, rmssd = 40.0, rmssdNorm = 33.0, sleepHours = 7.5, sleepConsistency = 0.75)))
         assertNotNull(VitalityEngine.compute(VitalityEngine.Inputs(
-            chronoAge = 40.0, restingHR = 65.0, sleepHours = 7.5, sleepConsistency = 0.75)))
+            chronoAge = 40.0, sleepHours = 7.5, sleepConsistency = 0.75, steps = 7000.0)))
     }
 
     @Test fun clamps() {
@@ -71,21 +72,15 @@ class VitalityEngineTest {
         assertNull(VitalityEngine.sleepConsistency(listOf(7.0, 7.0)))
     }
 
-    @Test fun contributionSigns() {
-        val low = VitalityEngine.contributions(VitalityEngine.Inputs(chronoAge = 40.0, restingHR = 50.0))
-            .first { it.key == "rhr" }
-        assertTrue(low.lnHazard < 0)
-        val high = VitalityEngine.contributions(VitalityEngine.Inputs(chronoAge = 40.0, restingHR = 85.0))
-            .first { it.key == "rhr" }
-        assertTrue(high.lnHazard > 0)
-    }
-
-    // Sleeping-RHR lift + BMI factor (mirrors Swift VitalityEngineTests)
-    @Test fun sleepingRestingHrIsLiftedBeforeTheReference() {
-        val asleep = VitalityEngine.contributions(VitalityEngine.Inputs(chronoAge = 40.0, restingHR = 55.0, restingHRIsSleeping = true))
-        assertEquals(-0.05, asleep.first { it.key == "rhr" }.lnHazard, 1e-9)
-        val awake = VitalityEngine.contributions(VitalityEngine.Inputs(chronoAge = 40.0, restingHR = 55.0))
-        assertEquals(-0.10, awake.first { it.key == "rhr" }.lnHazard, 1e-9)
+    @Test fun restingHrAndHrvAreNotCounted() {
+        for (rhr in listOf(40.0, 65.0, 110.0)) for (h in listOf(10.0, 45.0, 120.0)) for (asleep in listOf(true, false)) {
+            val c = VitalityEngine.contributions(VitalityEngine.Inputs(chronoAge = 40.0, restingHR = rhr,
+                rmssd = h, rmssdNorm = 33.0, restingHRIsSleeping = asleep))
+            assertTrue(c.isEmpty())
+        }
+        val base = VitalityEngine.Inputs(chronoAge = 40.0, vo2max = 40.0, expectedVO2max = 45.0, sleepHours = 6.0, steps = 5000.0)
+        val withHeart = base.copy(restingHR = 85.0, rmssd = 15.0, rmssdNorm = 33.0)
+        assertEquals(VitalityEngine.compute(base)!!.bodyAge, VitalityEngine.compute(withHeart)!!.bodyAge, 1e-12)
     }
 
     @Test fun bmiAddsHazardOnlyAbove25() {

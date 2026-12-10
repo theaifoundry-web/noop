@@ -2331,8 +2331,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val samples = runCatching { repository.hrSamplesFor(ids, from, to) }.getOrDefault(emptyList())
         if (samples.isEmpty()) return null
         val zoneSet = profileStore.hrZoneSet
-        val tiz = com.noop.analytics.HrZones.timeInZone(samples, zoneSet)
-        val minutes = tiz.seconds.map { it / 60.0 }
+        // Fork: the same carry-forward accounting as the live workout screen (WorkoutZoneGoal), not
+        // HrZones.timeInZone. That helper caps each gap at the median gap, and a manual workout's stored HR
+        // is the sparse live stream (a sample only when the value changed) until the strap's history syncs,
+        // so a steady session's zones came out at roughly a third of the time actually spent. Each reading
+        // now holds until the next one, up to WorkoutZoneGoal.STALE_READING_MS. Android-only divergence
+        // from macOS Repository.workoutZoneMinutes, which still uses the median cap.
+        val tiz = WorkoutZoneGoal.liveTimeInZone(
+            samples = samples, zoneSet = zoneSet, startMs = from * 1000, nowMs = to * 1000,
+        )
+        val minutes = tiz.zoneSeconds.map { it / 60.0 }
         return if (minutes.any { it > 0.0 }) minutes else null
     }
 

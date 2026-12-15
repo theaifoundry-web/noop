@@ -1726,6 +1726,8 @@ fun TodayScreen(
                 TodaySection.LIGHT_WINDOW -> selectedDayOffset == 0
                 // Fork: the stand-up check moved to the Cerebral tab.
                 TodaySection.STAND_UP -> false
+                // Fork: Asleep / Still / Moving, for today and past days alike.
+                TodaySection.DAY_BALANCE -> true
                 // Fork: Latest Workouts lives on the Workouts tab only (it's in the bottom bar now).
                 TodaySection.WORKOUTS -> false
                 else -> true
@@ -1986,6 +1988,9 @@ fun TodayScreen(
                         // Fork: the morning stand-up check, moved here from Health. Tap opens the trend screen.
                         TodaySection.STAND_UP -> Box(modifier = Modifier.fillMaxWidth().staggeredAppear(stagger)) {
                             StandUpTodayCard(vm = viewModel, age = profileStore.age, onOpen = onOpenStandUp)
+                        }
+                        TodaySection.DAY_BALANCE -> Box(modifier = Modifier.fillMaxWidth().staggeredAppear(stagger)) {
+                            DayBalanceCard(vm = viewModel, day = selectedDay, isToday = selectedDayOffset == 0)
                         }
                         TodaySection.ADDED_CARDS -> HostedCardsSection(
                             effortScale = effortScale,

@@ -43,7 +43,11 @@ enum class TodaySection(val raw: String, @StringRes val titleRes: Int) {
     LIGHT_WINDOW("lightWindow", R.string.today_section_light_window),
 
     /** Fork: the morning stand-up check (moved here from Health). Sits under the light window by default. */
-    STAND_UP("standUp", R.string.today_section_stand_up);
+    STAND_UP("standUp", R.string.today_section_stand_up),
+
+    /** Fork: the day as Asleep / Still / Moving ([com.noop.analytics.DayBalanceEngine]). Under the
+     *  stand-up check by default. */
+    DAY_BALANCE("dayBalance", R.string.today_section_day_balance);
 
     companion object {
         fun fromRaw(raw: String?): TodaySection? = entries.firstOrNull { it.raw == raw }
@@ -52,7 +56,7 @@ enum class TodaySection(val raw: String, @StringRes val titleRes: Int) {
          *  journal widget (#656) is last by default, where it was first added, above the data-sources card. */
         val defaultOrder: List<TodaySection> = listOf(
             HERO, LIVE_SESSION, SYNTHESIS, KEY_METRICS, WORKOUTS, HEART_RATE, RECOVERY_VITALS, YOUR_CARDS,
-            LIGHT_WINDOW, STAND_UP, MENSTRUAL_CYCLE, JOURNAL, ADDED_CARDS,
+            LIGHT_WINDOW, STAND_UP, DAY_BALANCE, MENSTRUAL_CYCLE, JOURNAL, ADDED_CARDS,
         )
     }
 }

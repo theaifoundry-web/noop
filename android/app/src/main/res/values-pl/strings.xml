@@ -2902,5 +2902,6 @@
     <string name="l10n_app_changelog_today_your_way_heart_rate_any_5e1308b3">Dziś po swojemu, tętno dostępne dla każdej aplikacji i język włoski</string>
     <string name="today_section_light_window">Light window</string>
     <string name="today_section_stand_up">Morning stand-up check</string>
+    <string name="today_section_day_balance">Sen, bezruch i ruch</string>
     <string name="nav_stand_up">Stand-up check</string>
 </resources>
